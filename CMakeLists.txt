@@ -50,6 +50,7 @@ add_executable(sufni-suspension-telemetry
     src/fw/calibration_storage.c
     src/fw/calibration_flow.c
     src/fw/sst.c
+    src/fw/sst_index.c
     src/fs/microsd.c
     src/net/dhcpserver.c
     src/net/tcpserver.c

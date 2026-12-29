@@ -13,6 +13,7 @@ SRCS := $(wildcard *.c) fakes/fakes.c \
 	$(ROOT)/src/sensor/imu/lsm6dso.c \
 	$(ROOT)/src/util/config.c \
 	$(ROOT)/src/fw/calibration_storage.c \
+	$(ROOT)/src/fw/sst_index.c \
 	$(ROOT)/src/fw/calibration_flow.c \
 	$(ROOT)/external/pico-as5600/as5600.c
 

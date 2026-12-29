@@ -551,7 +551,7 @@ The firmware supports many hardware configurations via cmake cache variables. `g
 ├── CONFIG.TMP          Staging file during management config upload (temporary)
 ├── CALIBRATION         Binary calibration data (travel + IMU)
 ├── BOARDID             Board unique ID string
-├── INDEX               2-byte binary file counter
+├── INDEX               2-byte binary file counter (a hint; the card is also scanned for the highest number)
 ├── zones.csv           POSIX timezone string lookup table
 ├── 00001.SST           Recording files (5-digit zero-padded, .SST extension)
 ├── 00002.SST

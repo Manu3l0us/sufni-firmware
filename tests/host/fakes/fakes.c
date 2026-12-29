@@ -222,7 +222,7 @@ void ssd1306_draw_string(ssd1306_t *disp, uint32_t x, uint32_t y, uint32_t scale
 // ----------------------------------------------------------------------------
 // SD card
 
-#define MAX_FILES 8
+#define MAX_FILES 16
 #define MAX_SIZE  4096
 #define FIL_MAGIC 0x46414b45u
 
@@ -400,6 +400,29 @@ int ff_rename(const char *from, const char *to, int overwrite) {
         f_unlink(to);
     }
     return f_rename(from, to) == FR_OK ? 0 : -1;
+}
+
+FRESULT f_opendir(DIR *dp, const char *path) {
+    snprintf(dp->path, sizeof(dp->path), "%s%s", path, path[0] ? "/" : "");
+    dp->next = 0;
+    return FR_OK;
+}
+
+FRESULT f_readdir(DIR *dp, FILINFO *fno) {
+    size_t prefix = strlen(dp->path);
+    fno->fname[0] = 0;
+    while (dp->next < MAX_FILES && fno->fname[0] == 0) {
+        int i = dp->next++;
+        if (files[i].exists && strncmp(files[i].name, dp->path, prefix) == 0 && !strchr(files[i].name + prefix, '/')) {
+            snprintf(fno->fname, sizeof(fno->fname), "%s", files[i].name + prefix);
+        }
+    }
+    return FR_OK;
+}
+
+FRESULT f_closedir(DIR *dp) {
+    (void)dp;
+    return FR_OK;
 }
 
 char *f_gets(char *buff, int len, FIL *fp) {
