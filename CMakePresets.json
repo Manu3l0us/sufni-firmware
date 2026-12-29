@@ -7,14 +7,14 @@
   },
   "configurePresets": [
     {
-      "name": "pico2-spi-i2c-fas5600-sas5600-frmpu6050-folsm6dso-gpsm8n-release",
-      "displayName": "Pico 2 W (Release): SPI SD, I2C Disp, AS5600/AS5600 Sensors, IMUs(Frame:MPU6050, Fork:LSM6DSO), GPS:M8N",
-      "binaryDir": "${sourceDir}/build/pico2-spi-i2c-fas5600-sas5600-frmpu6050-folsm6dso-gpsm8n-release",
+      "name": "pico2-spi-i2c-fas5600-slinear-folsm6dso-release",
+      "displayName": "Pico 2 W (Release): SPI SD, I2C Disp, AS5600/LINEAR Sensors, IMUs(Fork:LSM6DSO), No GPS",
+      "binaryDir": "${sourceDir}/build/pico2-spi-i2c-fas5600-slinear-folsm6dso-release",
       "cacheVariables": {
         "PICO_BOARD": "pico2_w",
-        "GPS_MODULE": "M8N",
-        "IMU_FRAME": "MPU6050",
-        "IMU_FRAME_PROTO": "I2C",
+        "GPS_MODULE": "NONE",
+        "IMU_FRAME": "NONE",
+        "IMU_FRAME_PROTO": "",
         "IMU_FORK": "LSM6DSO",
         "IMU_FORK_PROTO": "I2C",
         "IMU_REAR": "NONE",
@@ -22,19 +22,19 @@
         "SPI_MICROSD": "ON",
         "DISP_PROTO": "PIO_I2C",
         "FORK_LINEAR": "OFF",
-        "SHOCK_LINEAR": "OFF",
+        "SHOCK_LINEAR": "ON",
         "CMAKE_BUILD_TYPE": "Release"
       }
     },
     {
-      "name": "pico2-spi-i2c-fas5600-sas5600-frmpu6050-folsm6dso-gpsm8n-debug",
-      "displayName": "Pico 2 W (Debug): SPI SD, I2C Disp, AS5600/AS5600 Sensors, IMUs(Frame:MPU6050, Fork:LSM6DSO), GPS:M8N",
-      "binaryDir": "${sourceDir}/build/pico2-spi-i2c-fas5600-sas5600-frmpu6050-folsm6dso-gpsm8n-debug",
+      "name": "pico2-spi-i2c-fas5600-slinear-folsm6dso-debug",
+      "displayName": "Pico 2 W (Debug): SPI SD, I2C Disp, AS5600/LINEAR Sensors, IMUs(Fork:LSM6DSO), No GPS",
+      "binaryDir": "${sourceDir}/build/pico2-spi-i2c-fas5600-slinear-folsm6dso-debug",
       "cacheVariables": {
         "PICO_BOARD": "pico2_w",
-        "GPS_MODULE": "M8N",
-        "IMU_FRAME": "MPU6050",
-        "IMU_FRAME_PROTO": "I2C",
+        "GPS_MODULE": "NONE",
+        "IMU_FRAME": "NONE",
+        "IMU_FRAME_PROTO": "",
         "IMU_FORK": "LSM6DSO",
         "IMU_FORK_PROTO": "I2C",
         "IMU_REAR": "NONE",
@@ -42,7 +42,7 @@
         "SPI_MICROSD": "ON",
         "DISP_PROTO": "PIO_I2C",
         "FORK_LINEAR": "OFF",
-        "SHOCK_LINEAR": "OFF",
+        "SHOCK_LINEAR": "ON",
         "CMAKE_BUILD_TYPE": "Debug",
         "USB_UART_DEBUG": "ON",
         "LOG_TO_FILE": "OFF"
@@ -51,12 +51,12 @@
   ],
   "buildPresets": [
     {
-      "name": "pico2-spi-i2c-fas5600-sas5600-frmpu6050-folsm6dso-gpsm8n-release",
-      "configurePreset": "pico2-spi-i2c-fas5600-sas5600-frmpu6050-folsm6dso-gpsm8n-release"
+      "name": "pico2-spi-i2c-fas5600-slinear-folsm6dso-release",
+      "configurePreset": "pico2-spi-i2c-fas5600-slinear-folsm6dso-release"
     },
     {
-      "name": "pico2-spi-i2c-fas5600-sas5600-frmpu6050-folsm6dso-gpsm8n-debug",
-      "configurePreset": "pico2-spi-i2c-fas5600-sas5600-frmpu6050-folsm6dso-gpsm8n-debug"
+      "name": "pico2-spi-i2c-fas5600-slinear-folsm6dso-debug",
+      "configurePreset": "pico2-spi-i2c-fas5600-slinear-folsm6dso-debug"
     }
   ]
 }
