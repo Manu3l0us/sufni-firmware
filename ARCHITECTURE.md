@@ -357,7 +357,7 @@ The server uses a pluggable protocol handler architecture. On each new connectio
 - **Management protocol**: a framed request/response protocol for file management, config upload, and time synchronization. Selected when the first 4 bytes match `MANAGEMENT_PROTOCOL_MAGIC` (`0x544D474D`).
 - **Live preview protocol**: a framed binary protocol for real-time sensor streaming. Selected when the first 4 bytes match `LIVE_PROTOCOL_MAGIC` (`0x4556494C`).
 
-If no magic matches after 4 bytes, the connection is rejected. Only one client is supported at a time.
+If no magic matches after 4 bytes, the connection is rejected. Only one client is supported at a time. A client that has not answered for about 30 s is dropped (TCP keepalive).
 
 Each protocol registers a `struct tcpserver_protocol_ops` with function pointers for `can_accept`, `on_accept`, `on_disconnect`, `detect`, `process_rx`, `service`, and `needs_service`. The TCP server core (`tcpserver.c`) handles connection lifecycle, buffering, and dispatch without knowing protocol internals.
 

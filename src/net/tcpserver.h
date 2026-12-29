@@ -54,7 +54,8 @@ struct tcpserver {
     int last_error;
     enum tcpserver_protocol_mode protocol_mode;
     const struct tcpserver_protocol_ops *protocol_ops;
-    uint16_t rx_len;
+    struct pbuf *rx_pending; // received, but not copied to rx_buffer yet; only access with the lwIP lock held
+    uint16_t rx_len;         // rx_len and rx_buffer are only used by core 1's main loop while a client is connected
     struct tcpserver_options options;
     uint8_t rx_buffer[TCPSERVER_RX_BUFFER_SIZE];
     struct live_protocol_session live;

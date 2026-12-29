@@ -15,6 +15,12 @@
 #define TCP_PORT    1557
 #define POLL_TIME_S 5
 
+// Drop a client that has not answered for 10 + 4 * 5 = 30 s, e.g. a phone that went out of range.
+// Otherwise it would block new connections.
+#define KEEPALIVE_IDLE_MS     10000
+#define KEEPALIVE_INTERVAL_MS 5000
+#define KEEPALIVE_COUNT       4
+
 static const char live_protocol_txt[] = "live_proto=2";
 
 struct tcpserver_protocol_registration {
@@ -45,14 +51,20 @@ static void mdns_srv_txt(struct mdns_service *service, void *txt_userdata) {
 }
 
 static void tcpserver_reset_connection_state(struct tcpserver *server) {
-    server->client_connected = false;
     server->close_client_requested = false;
     server->protocol_mode = TCPSERVER_PROTOCOL_UNKNOWN;
     server->protocol_ops = NULL;
+    cyw43_arch_lwip_begin();
+    if (server->rx_pending != NULL) {
+        pbuf_free(server->rx_pending);
+        server->rx_pending = NULL;
+    }
+    cyw43_arch_lwip_end();
     server->rx_len = 0;
     memset(server->rx_buffer, 0, sizeof(server->rx_buffer));
     server->live = (struct live_protocol_session){0};
     management_protocol_reset_session(server);
+    server->client_connected = false; // last, because a new client can be accepted from here on
 }
 
 static bool tcpserver_can_accept_client(const struct tcpserver *server) {
@@ -162,7 +174,30 @@ static bool tcpserver_select_protocol(struct tcpserver *server) {
     return true;
 }
 
+// Copy as much received data to rx_buffer as fits. The client may only send more once it has been taken from rx_pending,
+// so a client that sends faster than we process is slowed down by TCP.
+static bool tcpserver_fill_rx_buffer(struct tcpserver *server) {
+    uint16_t bytes = 0;
+
+    cyw43_arch_lwip_begin();
+    if (server->rx_pending != NULL && server->client_pcb != NULL) {
+        bytes = pbuf_copy_partial(server->rx_pending, server->rx_buffer + server->rx_len,
+                                  TCPSERVER_RX_BUFFER_SIZE - server->rx_len, 0);
+        if (bytes > 0u) {
+            server->rx_len += bytes;
+            server->rx_pending = pbuf_free_header(server->rx_pending, bytes);
+            tcp_recved(server->client_pcb, bytes);
+        }
+    }
+    cyw43_arch_lwip_end();
+    return bytes > 0u;
+}
+
 static bool tcpserver_process_client(struct tcpserver *server, bool *made_progress) {
+    if (tcpserver_fill_rx_buffer(server) && made_progress != NULL) {
+        *made_progress = true;
+    }
+
     if (!tcpserver_select_protocol(server)) {
         return false;
     }
@@ -261,6 +296,8 @@ static err_t tcp_server_sent(void *arg, struct tcp_pcb *tpcb, u16_t len) {
 static err_t tcp_server_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err) {
     struct tcpserver *server = (struct tcpserver *)arg;
 
+    LWIP_UNUSED_ARG(tpcb);
+
     if (p == NULL) {
         server->close_client_requested = true;
         server->last_error = 0;
@@ -275,19 +312,12 @@ static err_t tcp_server_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, er
         return ERR_OK;
     }
 
-    if (p->tot_len > 0u) {
-        tcp_recved(tpcb, p->tot_len);
-
-        if ((server->rx_len + p->tot_len) > TCPSERVER_RX_BUFFER_SIZE) {
-            server->close_client_requested = true;
-            server->last_error = PICO_ERROR_GENERIC;
-        } else {
-            pbuf_copy_partial(p, server->rx_buffer + server->rx_len, p->tot_len, 0);
-            server->rx_len += p->tot_len;
-        }
+    // The receive window limits how much can queue up here.
+    if (server->rx_pending == NULL) {
+        server->rx_pending = p;
+    } else {
+        pbuf_cat(server->rx_pending, p);
     }
-
-    pbuf_free(p);
     return ERR_OK;
 }
 
@@ -350,6 +380,10 @@ static err_t tcp_server_accept(void *arg, struct tcp_pcb *client_pcb, err_t err)
     tcp_recv(client_pcb, tcp_server_recv);
     tcp_poll(client_pcb, tcp_server_poll, POLL_TIME_S * 2);
     tcp_err(client_pcb, tcp_server_err);
+    ip_set_option(client_pcb, SOF_KEEPALIVE);
+    client_pcb->keep_idle = KEEPALIVE_IDLE_MS;
+    client_pcb->keep_intvl = KEEPALIVE_INTERVAL_MS;
+    client_pcb->keep_cnt = KEEPALIVE_COUNT;
     return ERR_OK;
 }
 
