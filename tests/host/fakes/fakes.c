@@ -1,0 +1,370 @@
+#include "fakes.h"
+
+#include "as5600.h"
+#include "ff.h"
+#include "ff_stdio.h"
+#include "hardware/adc.h"
+#include "hardware/i2c.h"
+#include "pico/stdlib.h"
+#include "ssd1306.h"
+
+#include "../../../src/fw/display.h"
+#include "../../../src/fw/hardware_config.h"
+#include "../../../src/fw/helpers.h"
+#include "../../../src/util/i2c_safe.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define I2C_ERROR (-1) // any negative value is a failure
+
+// ----------------------------------------------------------------------------
+// Time and buttons
+
+static absolute_time_t now_us;
+absolute_time_t get_absolute_time(void) { return now_us; }
+absolute_time_t make_timeout_time_ms(uint32_t ms) { return now_us + ms * 1000ull; }
+int64_t absolute_time_diff_us(absolute_time_t from, absolute_time_t to) { return (int64_t)(to - from); }
+void sleep_ms(uint32_t ms) { now_us += ms * 1000ull; }
+void tight_loop_contents(void) { now_us += 1; }
+
+void (*fake_on_press)(int press);
+static int button_reads;
+
+void gpio_init(uint gpio) { (void)gpio; }
+void gpio_set_function(uint gpio, int function) { (void)gpio, (void)function; }
+void gpio_pull_up(uint gpio) { (void)gpio; }
+
+// Pins are active low. Reads of the left button alternate: released, pressed, released, pressed, ...
+bool gpio_get(uint gpio) {
+    if (gpio != BUTTON_LEFT) {
+        return true;
+    }
+    bool pressed = button_reads++ % 2 == 1;
+    if (pressed && fake_on_press) {
+        fake_on_press(button_reads / 2);
+    }
+    return !pressed;
+}
+
+// ----------------------------------------------------------------------------
+// Analog
+
+uint16_t fake_adc[5];
+static uint adc_input;
+void adc_gpio_init(uint gpio) { (void)gpio; }
+void adc_select_input(uint input) { adc_input = input; }
+uint16_t adc_read(void) { return fake_adc[adc_input]; }
+
+bool on_battery(void) { return true; }
+float read_voltage(void) { return 3.9f; }
+
+// ----------------------------------------------------------------------------
+// I2C with an AS5600 on each bus
+
+i2c_inst_t fake_i2c[2] = {{0}, {1}};
+struct fake_as5600 fake_as5600[2];
+
+static uint8_t as5600_reg(struct fake_as5600 *dev, uint8_t reg) {
+    uint16_t zero = (uint16_t)((dev->regs[0x01] << 8 | dev->regs[0x02]) & 0xfff);
+    uint16_t scaled = (dev->angle - zero) & 0xfff;
+    switch (reg) {
+        case 0x0b:
+            return dev->magnet ? 0x20 : 0x00;
+        case 0x0c:
+            return dev->angle >> 8;
+        case 0x0d:
+            return dev->angle & 0xff;
+        case 0x0e:
+            return scaled >> 8;
+        case 0x0f:
+            return scaled & 0xff;
+        default:
+            return dev->regs[reg];
+    }
+}
+
+uint i2c_init(i2c_inst_t *i2c, uint baudrate) {
+    (void)i2c;
+    return baudrate;
+}
+
+int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop) {
+    struct fake_as5600 *dev = &fake_as5600[i2c->index];
+    (void)nostop;
+    if (addr != 0x36 || !dev->connected || len == 0) {
+        return I2C_ERROR;
+    }
+    dev->pointer = src[0];
+    for (size_t i = 1; i < len; i++) { dev->regs[dev->pointer++] = src[i]; }
+    return (int)len;
+}
+
+int i2c_read_blocking(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop) {
+    struct fake_as5600 *dev = &fake_as5600[i2c->index];
+    (void)nostop;
+    if (addr != 0x36 || !dev->connected) {
+        return I2C_ERROR; // dst is left untouched, like the SDK
+    }
+    for (size_t i = 0; i < len; i++) { dst[i] = as5600_reg(dev, dev->pointer++); }
+    return (int)len;
+}
+
+int i2c_write_timeout_bounded_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop,
+                                 uint timeout_us) {
+    (void)timeout_us;
+    return i2c_write_blocking(i2c, addr, src, len, nostop);
+}
+
+int i2c_read_timeout_bounded_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop,
+                                uint timeout_us) {
+    (void)timeout_us;
+    return i2c_read_blocking(i2c, addr, dst, len, nostop);
+}
+
+bool i2c_recover_bus(i2c_inst_t *i2c, uint sda_gpio, uint scl_gpio, uint baudrate, uint pulse_count, uint delay_us) {
+    (void)sda_gpio, (void)scl_gpio, (void)baudrate, (void)pulse_count, (void)delay_us;
+    return fake_as5600[i2c->index].connected;
+}
+
+// ----------------------------------------------------------------------------
+// Display
+
+static char display_log[4096];
+
+static void display_record(const char *text) {
+    size_t used = strlen(display_log);
+    snprintf(display_log + used, sizeof(display_log) - used, "%s\n", text);
+}
+
+bool fake_display_showed(const char *message) {
+    char line[64];
+    snprintf(line, sizeof(line), "%s\n", message);
+    return strstr(display_log, line) != NULL;
+}
+
+void display_message(ssd1306_t *disp, const char *message) {
+    (void)disp;
+    display_record(message);
+}
+void display_message_with_subtitle(ssd1306_t *disp, const char *message, const char *subtitle) {
+    display_message(disp, message);
+    display_record(subtitle);
+}
+void ssd1306_clear(ssd1306_t *disp) { (void)disp; }
+void ssd1306_show(ssd1306_t *disp) { (void)disp; }
+void ssd1306_draw_string(ssd1306_t *disp, uint32_t x, uint32_t y, uint32_t scale, const char *text) {
+    (void)disp, (void)x, (void)y, (void)scale;
+    display_record(text);
+}
+
+// ----------------------------------------------------------------------------
+// SD card
+
+#define MAX_FILES 8
+#define MAX_SIZE  4096
+#define FIL_MAGIC 0x46414b45u
+
+static struct {
+    bool exists;
+    char name[32];
+    uint8_t data[MAX_SIZE];
+    size_t size;
+} files[MAX_FILES];
+
+int fake_disk_space_left;
+
+static int find_file(const char *path) {
+    for (int i = 0; i < MAX_FILES; i++) {
+        if (files[i].exists && strcmp(files[i].name, path) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int create_file(const char *path) {
+    for (int i = 0; i < MAX_FILES; i++) {
+        if (!files[i].exists) {
+            memset(&files[i], 0, sizeof(files[i]));
+            files[i].exists = true;
+            snprintf(files[i].name, sizeof(files[i].name), "%s", path);
+            return i;
+        }
+    }
+    fprintf(stderr, "fake SD card: too many files\n");
+    abort();
+}
+
+void fake_file_put(const char *path, const void *data, size_t len) {
+    int i = find_file(path);
+    if (i < 0) {
+        i = create_file(path);
+    }
+    if (len > MAX_SIZE) {
+        abort();
+    }
+    memcpy(files[i].data, data, len);
+    files[i].size = len;
+}
+
+int fake_file_size(const char *path) {
+    int i = find_file(path);
+    return i < 0 ? -1 : (int)files[i].size;
+}
+
+const uint8_t *fake_file_data(const char *path) {
+    int i = find_file(path);
+    return i < 0 ? NULL : files[i].data;
+}
+
+void fake_file_truncate(const char *path, size_t len) {
+    int i = find_file(path);
+    if (i < 0 || len > files[i].size) {
+        abort();
+    }
+    files[i].size = len;
+}
+
+FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
+    int i = find_file(path);
+    fp->magic = 0;
+    if (i >= 0 && (mode & FA_CREATE_NEW)) {
+        return FR_EXIST;
+    }
+    if (i < 0) {
+        if (!(mode & (FA_CREATE_NEW | FA_CREATE_ALWAYS | FA_OPEN_ALWAYS))) {
+            return FR_NO_FILE;
+        }
+        i = create_file(path);
+    }
+    if (mode & FA_CREATE_ALWAYS) {
+        files[i].size = 0;
+    }
+    *fp = (FIL){.magic = FIL_MAGIC, .file = i, .pos = 0, .mode = mode};
+    return FR_OK;
+}
+
+FRESULT f_close(FIL *fp) {
+    if (fp->magic != FIL_MAGIC) {
+        return FR_INVALID_OBJECT;
+    }
+    fp->magic = 0;
+    return FR_OK;
+}
+
+FRESULT f_read(FIL *fp, void *buff, UINT btr, UINT *br) {
+    *br = 0;
+    if (fp->magic != FIL_MAGIC || !(fp->mode & FA_READ)) {
+        return FR_INVALID_OBJECT;
+    }
+    size_t left = files[fp->file].size - fp->pos;
+    UINT n = btr < left ? btr : (UINT)left;
+    memcpy(buff, files[fp->file].data + fp->pos, n);
+    fp->pos += n;
+    *br = n;
+    return FR_OK;
+}
+
+// Like FatFs, a full card gives FR_OK with fewer bytes written than requested.
+FRESULT f_write(FIL *fp, const void *buff, UINT btw, UINT *bw) {
+    *bw = 0;
+    if (fp->magic != FIL_MAGIC || !(fp->mode & FA_WRITE)) {
+        return FR_INVALID_OBJECT;
+    }
+    UINT n = btw;
+    if (fake_disk_space_left >= 0 && n > (UINT)fake_disk_space_left) {
+        n = (UINT)fake_disk_space_left;
+    }
+    if (fp->pos > MAX_SIZE || n > MAX_SIZE - fp->pos) {
+        abort();
+    }
+    memcpy(files[fp->file].data + fp->pos, buff, n);
+    fp->pos += n;
+    if (fp->pos > files[fp->file].size) {
+        files[fp->file].size = fp->pos;
+    }
+    if (fake_disk_space_left >= 0) {
+        fake_disk_space_left -= (int)n;
+    }
+    *bw = n;
+    return FR_OK;
+}
+
+FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
+    if (fp->magic != FIL_MAGIC || ofs > files[fp->file].size) {
+        return FR_INVALID_OBJECT;
+    }
+    fp->pos = ofs;
+    return FR_OK;
+}
+
+FRESULT f_sync(FIL *fp) { return fp->magic == FIL_MAGIC ? FR_OK : FR_INVALID_OBJECT; }
+FSIZE_t f_size(FIL *fp) { return files[fp->file].size; }
+
+FRESULT f_stat(const char *path, FILINFO *fno) {
+    int i = find_file(path);
+    if (i < 0) {
+        return FR_NO_FILE;
+    }
+    if (fno) {
+        fno->fsize = files[i].size;
+    }
+    return FR_OK;
+}
+
+FRESULT f_unlink(const char *path) {
+    int i = find_file(path);
+    if (i < 0) {
+        return FR_NO_FILE;
+    }
+    files[i].exists = false;
+    return FR_OK;
+}
+
+FRESULT f_rename(const char *from, const char *to) {
+    int i = find_file(from);
+    if (i < 0) {
+        return FR_NO_FILE;
+    }
+    if (find_file(to) >= 0) {
+        return FR_EXIST;
+    }
+    snprintf(files[i].name, sizeof(files[i].name), "%s", to);
+    return FR_OK;
+}
+
+int ff_rename(const char *from, const char *to, int overwrite) {
+    if (overwrite && find_file(from) >= 0) {
+        f_unlink(to);
+    }
+    return f_rename(from, to) == FR_OK ? 0 : -1;
+}
+
+char *f_gets(char *buff, int len, FIL *fp) {
+    int n = 0;
+    UINT br;
+    while (n < len - 1 && f_read(fp, &buff[n], 1, &br) == FR_OK && br == 1) {
+        if (buff[n++] == '\n') {
+            break;
+        }
+    }
+    buff[n] = 0;
+    return n > 0 ? buff : NULL;
+}
+
+// ----------------------------------------------------------------------------
+
+void fakes_reset(void) {
+    now_us = 1;
+    button_reads = 0;
+    fake_on_press = NULL;
+    adc_input = 0;
+    memset(fake_adc, 0, sizeof(fake_adc));
+    memset(fake_as5600, 0, sizeof(fake_as5600));
+    for (int i = 0; i < 2; i++) { fake_as5600[i].connected = fake_as5600[i].magnet = true; }
+    display_log[0] = 0;
+    memset(files, 0, sizeof(files));
+    fake_disk_space_left = -1;
+}

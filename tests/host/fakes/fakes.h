@@ -1,0 +1,32 @@
+#pragma once
+// Controls for the fake hardware. fakes_reset() runs before every test.
+#include "pico/types.h"
+#include <stddef.h>
+
+void fakes_reset(void);
+
+// ADC input values, 0-4095.
+extern uint16_t fake_adc[5];
+
+// AS5600 on each I2C bus. angle is the raw shaft angle, 0-4095.
+struct fake_as5600 {
+    bool connected;
+    bool magnet;
+    uint16_t angle;
+    uint8_t regs[256];
+    uint8_t pointer;
+};
+extern struct fake_as5600 fake_as5600[2];
+
+// The left button is pressed as soon as the code waits for it. The hook runs at each press (1, 2, ...).
+extern void (*fake_on_press)(int press);
+
+// Was this message shown on the display since the last reset?
+bool fake_display_showed(const char *message);
+
+// SD card
+void fake_file_put(const char *path, const void *data, size_t len);
+int fake_file_size(const char *path); // -1 if the file doesn't exist
+const uint8_t *fake_file_data(const char *path);
+void fake_file_truncate(const char *path, size_t len);
+extern int fake_disk_space_left; // bytes that can still be written; -1 = unlimited

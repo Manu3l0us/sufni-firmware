@@ -1,0 +1,103 @@
+#include "test.h"
+
+#include "../../src/fw/hardware_config.h"
+#include "../../src/sensor/travel/travel_sensor.h"
+
+static struct fake_as5600 *const encoder = &fake_as5600[0];
+
+static void linear_measures_from_baseline(void) {
+    fake_adc[SHOCK_ADC] = 500;
+    shock_sensor.calibrate_expanded(&shock_sensor);
+    CHECK_INT(shock_sensor.baseline, 500);
+    CHECK_INT(shock_sensor.measure(&shock_sensor), 0);
+    fake_adc[SHOCK_ADC] = 1500;
+    CHECK_INT(shock_sensor.measure(&shock_sensor), 1000);
+    fake_adc[SHOCK_ADC] = 4095;
+    CHECK_INT(shock_sensor.measure(&shock_sensor), 3595);
+}
+
+static void linear_below_baseline_reads_zero(void) {
+    shock_sensor.start(&shock_sensor, 500, false);
+    fake_adc[SHOCK_ADC] = 499;
+    CHECK_INT(shock_sensor.measure(&shock_sensor), 0);
+    fake_adc[SHOCK_ADC] = 0;
+    CHECK_INT(shock_sensor.measure(&shock_sensor), 0);
+}
+
+static void linear_supports_reversed_wiring(void) {
+    fake_adc[SHOCK_ADC] = 3000;
+    shock_sensor.calibrate_expanded(&shock_sensor);
+    fake_adc[SHOCK_ADC] = 1000;
+    shock_sensor.calibrate_compressed(&shock_sensor);
+    fake_adc[SHOCK_ADC] = 2000;
+    CHECK_INT(shock_sensor.measure(&shock_sensor), 1000);
+}
+
+static void rotational_measures_from_baseline(void) {
+    encoder->angle = 1000;
+    CHECK(fork_sensor.start(&fork_sensor, 1000, false));
+    CHECK_INT(fork_sensor.measure(&fork_sensor), 0);
+    encoder->angle = 1500;
+    CHECK_INT(fork_sensor.measure(&fork_sensor), 500);
+}
+
+static void rotational_handles_wrap_around(void) {
+    CHECK(fork_sensor.start(&fork_sensor, 4000, false));
+    encoder->angle = 100;
+    CHECK_INT(fork_sensor.measure(&fork_sensor), 196);
+}
+
+static void rotational_detects_direction(void) {
+    encoder->angle = 2000;
+    fork_sensor.calibrate_expanded(&fork_sensor);
+    encoder->angle = 1400;
+    fork_sensor.calibrate_compressed(&fork_sensor);
+    CHECK_INT(fork_sensor.baseline, 2000);
+    CHECK(fork_sensor.inverted);
+    encoder->angle = 1700;
+    CHECK_INT(fork_sensor.measure(&fork_sensor), 300);
+
+    encoder->angle = 2000;
+    fork_sensor.calibrate_expanded(&fork_sensor);
+    encoder->angle = 2600;
+    fork_sensor.calibrate_compressed(&fork_sensor);
+    CHECK(!fork_sensor.inverted);
+    encoder->angle = 2300;
+    CHECK_INT(fork_sensor.measure(&fork_sensor), 300);
+}
+
+static void rotational_inverted_zero_stays_in_range(void) {
+    encoder->angle = 1000;
+    CHECK(fork_sensor.start(&fork_sensor, 1000, true));
+    CHECK_INT(fork_sensor.measure(&fork_sensor), 0);
+}
+
+static void rotational_needs_encoder_and_magnet(void) {
+    CHECK(fork_sensor.check_availability(&fork_sensor));
+    encoder->magnet = false;
+    CHECK(!fork_sensor.check_availability(&fork_sensor));
+    CHECK_INT(fork_sensor.measure(&fork_sensor), 0xffff);
+    encoder->magnet = true;
+    encoder->connected = false;
+    CHECK(!fork_sensor.check_availability(&fork_sensor));
+    CHECK(!fork_sensor.start(&fork_sensor, 1000, false));
+}
+
+static void rotational_reports_failed_read(void) {
+    encoder->angle = 1500;
+    CHECK(fork_sensor.start(&fork_sensor, 1000, false));
+    encoder->connected = false; // cable comes loose while recording
+    CHECK_INT(fork_sensor.measure(&fork_sensor), 0xffff);
+}
+
+void travel_tests(void) {
+    RUN(linear_measures_from_baseline);
+    KNOWN_ISSUE(1, linear_below_baseline_reads_zero);
+    KNOWN_ISSUE(1, linear_supports_reversed_wiring);
+    RUN(rotational_measures_from_baseline);
+    RUN(rotational_handles_wrap_around);
+    RUN(rotational_detects_direction);
+    KNOWN_ISSUE(17, rotational_inverted_zero_stays_in_range);
+    RUN(rotational_needs_encoder_and_magnet);
+    KNOWN_ISSUE(3, rotational_reports_failed_read);
+}

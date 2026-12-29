@@ -27,3 +27,6 @@ Thumbs.db
 *~
 *.swp
 *.swo
+
+# Host tests
+tests/host/out/

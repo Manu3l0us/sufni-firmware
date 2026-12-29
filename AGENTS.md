@@ -52,6 +52,13 @@ cmake --build build/<preset-name>
 
 The output is `sufni-suspension-telemetry.uf2` in the preset build directory, flashable via BOOTSEL or `picotool`.
 
+## Tests
+
+Run `make -C tests/host` after changing travel, IMU, config or calibration code. Bug fixes start with a failing test;
+if a `KNOWN_ISSUE` test covers the bug, change it to `RUN` together with the fix. `.github/workflows/checks.yml` runs the
+tests and builds three hardware setups for every pull request. Keep its SDK and toolchain versions in step with
+`CMakeLists.txt`.
+
 ## Key build variables
 
 Configure through CMake presets or `-D` flags. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full table.
