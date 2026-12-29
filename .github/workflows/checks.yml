@@ -1,0 +1,87 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: PC tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: git submodule update --init external/pico-as5600
+      - run: make -C tests/host SANITIZE=address,undefined
+
+  firmware:
+    name: Build ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: pico2-release
+            args: --preset pico2-spi-i2c-fas5600-slinear-folsm6dso-release
+          - name: pico2-debug
+            args: --preset pico2-spi-i2c-fas5600-slinear-folsm6dso-debug
+          # A very different setup, so that shared code keeps working for other hardware.
+          - name: pico1-sdio-rotary-gps
+            args: >-
+              -DCMAKE_BUILD_TYPE=Release -DPICO_BOARD=pico_w -DGPS_MODULE=M8N -DIMU_FRAME=MPU6050
+              -DIMU_FRAME_PROTO=I2C -DSPI_MICROSD=OFF -DDISP_PROTO=PIO_I2C -DFORK_LINEAR=OFF -DSHOCK_LINEAR=OFF
+    env:
+      # Keep in step with the versions at the top of CMakeLists.txt.
+      SDK_TAG: 2.3.1
+      EXTRAS_TAG: sdk-2.3.1
+      TOOLCHAIN: arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
+      TOOLCHAIN_URL: https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel
+      TOOLCHAIN_SHA256: 597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Restore Pico tools
+        id: tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/pico
+          key: pico-${{ env.SDK_TAG }}-${{ env.EXTRAS_TAG }}-${{ env.TOOLCHAIN_SHA256 }}
+
+      - name: Download Pico tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rm -rf ~/pico && mkdir -p ~/pico/toolchain && cd ~/pico
+          curl -fsSL --retry 3 -o tc.tar.xz "$TOOLCHAIN_URL/$TOOLCHAIN.tar.xz"
+          echo "$TOOLCHAIN_SHA256  tc.tar.xz" | sha256sum -c
+          tar -xf tc.tar.xz -C toolchain --strip-components=1 && rm tc.tar.xz
+          git clone -q --depth 1 -b "$SDK_TAG" https://github.com/raspberrypi/pico-sdk sdk
+          git -C sdk submodule update -q --init --depth 1
+          git clone -q --depth 1 -b "$EXTRAS_TAG" https://github.com/raspberrypi/pico-extras extras
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          export PICO_SDK_PATH=~/pico/sdk PICO_EXTRAS_PATH=~/pico/extras PICO_TOOLCHAIN_PATH=~/pico/toolchain
+          cmake ${{ matrix.args }} -B "$RUNNER_TEMP/build"
+          cmake --build "$RUNNER_TEMP/build" -j "$(nproc)"
+          "$PICO_TOOLCHAIN_PATH/bin/arm-none-eabi-size" "$RUNNER_TEMP/build/sufni-suspension-telemetry.elf"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}-uf2
+          path: ${{ runner.temp }}/build/sufni-suspension-telemetry.uf2
+          if-no-files-found: error
+          retention-days: 30
