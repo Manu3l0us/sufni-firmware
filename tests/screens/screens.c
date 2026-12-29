@@ -1,5 +1,6 @@
 // Draws the firmware's screens into image files and checks that everything fits on the display.
 #include "../../src/fw/state_views.h"
+#include "../../src/fw/ui_draw.h"
 
 #include "font.h"
 
@@ -62,6 +63,25 @@ static void save(const char *name) {
     }
 }
 
+// Smoothing must not leave specks: empty pixels with four filled neighbours.
+static void check_large_characters(void) {
+    int specks = 0;
+    for (uint32_t scale = 2; scale <= 4; scale *= 2) {
+        for (char c = '!'; c <= '~'; c++) {
+            ssd1306_clear(&disp);
+            ui_draw_text(&disp, 1, 1, scale, (char[]){c, '\0'});
+            for (int y = 1; y < 63; y++) {
+                for (int x = 1; x < 127; x++) {
+                    specks += !disp.pixels[y][x] && disp.pixels[y - 1][x] && disp.pixels[y + 1][x] &&
+                              disp.pixels[y][x - 1] && disp.pixels[y][x + 1];
+                }
+            }
+        }
+    }
+    printf("%s large characters without specks\n", specks ? "FAIL      " : "ok        ");
+    failures += specks > 0;
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     out_dir = argv[1];
@@ -108,5 +128,6 @@ int main(int argc, char **argv) {
         display_message(&disp, messages[i][0]);
         save(messages[i][1]);
     }
+    check_large_characters();
     return failures > 0;
 }

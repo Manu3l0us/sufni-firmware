@@ -218,10 +218,10 @@ static void display_shows_the_recording_time(void) {
     setup();
     start();
     CHECK(fake_display_showed("file 1, 0 s"));
-    sleep_ms(999);
+    sleep_ms(500);
     run(1);
     CHECK(!fake_display_showed("file 1, 1 s"));
-    sleep_ms(2);
+    sleep_ms(600); // waiting threads also let some simulated time pass
     run(1);
     CHECK(fake_display_showed("file 1, 1 s"));
     stop();

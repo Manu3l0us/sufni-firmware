@@ -80,7 +80,12 @@ static void double_glyph(struct glyph *glyph) {
             big.rows[2 * y + 1] |= (bottom_left ? ROW_BIT(2 * x) : 0) | (bottom_right ? ROW_BIT(2 * x + 1) : 0);
         }
     }
+
+    // Where strokes meet, rounding leaves single empty pixels, for example in the "3".
     *glyph = big;
+    for (uint32_t y = 1; y + 1 < big.height; y++) {
+        glyph->rows[y] |= big.rows[y - 1] & big.rows[y + 1] & (big.rows[y] << 1) & (big.rows[y] >> 1);
+    }
 }
 
 uint32_t ui_text_width(uint32_t scale, const char *text) {
