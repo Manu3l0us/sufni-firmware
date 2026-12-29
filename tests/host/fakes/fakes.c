@@ -1,6 +1,7 @@
 #include "fakes.h"
 
 #include "as5600.h"
+#include "diskio.h"
 #include "ff.h"
 #include "ff_stdio.h"
 #include "hardware/adc.h"
@@ -292,6 +293,12 @@ sd_card_t *sd_get_by_num(size_t num) { return num == 0 ? &sd_card : NULL; }
 static bool card_works(void) {
     card_lost = card_lost || !fake_card_present;
     return !card_lost;
+}
+
+DRESULT disk_read(BYTE pdrv, BYTE *buff, uint32_t sector, UINT count) {
+    (void)pdrv, (void)sector;
+    memset(buff, 0, count * FF_MAX_SS);
+    return card_works() ? RES_OK : RES_ERROR;
 }
 
 FRESULT f_mount(FATFS *fs, const char *path, BYTE now) {

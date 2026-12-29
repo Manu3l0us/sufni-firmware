@@ -84,8 +84,8 @@ static void on_rec_start() {
 #endif
     recording_reset_buffers();
 
-    // The card may have been taken out and put back since the last recording failed.
-    if (storage_card_failed() && !storage_restart_card()) {
+    // The card may have been taken out, put back or swapped since it was last used.
+    if (!storage_card_ready()) {
         display_message_with_subtitle(&disp, "CARD ERR", "press a button");
         state = REC_ERROR;
         return;

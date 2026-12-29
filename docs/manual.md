@@ -156,7 +156,7 @@ The screen shows what happened until you press a button. The device then returns
 - `SD ERR`: writing to the card failed. Check that the card is in properly and not full. The last seconds before the error may be missing from the file.
 - `BUF ERR`: the card was too slow and the memory filled up. Try another card.
 - `FILE ERR`: the recording couldn't be created on the card.
-- `CARD ERR`: after an earlier error, the card still doesn't respond.
+- `CARD ERR`: the card doesn't respond. Check that it is in properly.
 
 ## Sleep and wake
 

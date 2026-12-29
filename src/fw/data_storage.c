@@ -13,6 +13,7 @@
 #include "../util/log.h"
 
 #include "ff.h"
+#include "diskio.h"
 #include "hw_config.h"
 #include "sd_card.h"
 #include "pico/multicore.h"
@@ -44,15 +45,22 @@ static FRESULT write_exact(const void *buf, UINT n) {
     return fr != FR_OK ? fr : (bw == n ? FR_OK : FR_DISK_ERR);
 }
 
-bool storage_card_failed(void) { return card_failed; }
-
-bool storage_restart_card(void) {
+static bool restart_card(void) {
     // The driver doesn't notice that a card was removed and would skip starting it again.
     sd_get_by_num(0)->state.m_Status |= STA_NOINIT;
     FRESULT fr = f_mount(&fs, "", 1);
     LOG("STORAGE", "Restarting the card: %d\n", fr);
     card_failed = fr != FR_OK;
     return !card_failed;
+}
+
+bool storage_card_ready(void) {
+    // Read directly from the card. FatFs could answer from memory although the card was removed or swapped.
+    static BYTE sector[FF_MAX_SS];
+    if (!card_failed && disk_read(0, sector, 0, 1) == RES_OK) {
+        return true;
+    }
+    return restart_card();
 }
 
 static int fail_session(const char *what, FRESULT fr) {

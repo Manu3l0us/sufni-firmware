@@ -25,8 +25,7 @@ static inline int32_t storage_backend_status_to_fresult(int32_t status) {
 int setup_storage(void);
 int storage_session_run(void);
 
-// After a card error, restart the card before using it again. Only while core 1 is idle.
-bool storage_card_failed(void);
-bool storage_restart_card(void);
+// Checks that the card answers and restarts it if necessary. Only while core 1 is idle.
+bool storage_card_ready(void);
 
 #endif // DATA_STORAGE_H
