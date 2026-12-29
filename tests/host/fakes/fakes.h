@@ -7,6 +7,7 @@ void fakes_reset(void);
 
 // ADC input values, 0-4095.
 extern uint16_t fake_adc[5];
+extern int fake_adc_noise; // reads alternate between value + noise and value - noise
 
 // AS5600 on each I2C bus. angle is the raw shaft angle, 0-4095.
 struct fake_as5600 {

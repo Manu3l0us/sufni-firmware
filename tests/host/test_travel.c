@@ -31,6 +31,36 @@ static void linear_supports_reversed_wiring(void) {
     shock_sensor.calibrate_compressed(&shock_sensor);
     fake_adc[SHOCK_ADC] = 2000;
     CHECK_INT(shock_sensor.measure(&shock_sensor), 1000);
+    fake_adc[SHOCK_ADC] = 3001; // just past full extension
+    CHECK_INT(shock_sensor.measure(&shock_sensor), 0);
+}
+
+static void linear_direction_is_relearned(void) {
+    shock_sensor.start(&shock_sensor, 3000, true); // from an older calibration
+    fake_adc[SHOCK_ADC] = 500;
+    shock_sensor.calibrate_expanded(&shock_sensor);
+    fake_adc[SHOCK_ADC] = 560; // the manual asks for only a slight compression
+    shock_sensor.calibrate_compressed(&shock_sensor);
+    CHECK(!shock_sensor.inverted);
+    fake_adc[SHOCK_ADC] = 440;
+    shock_sensor.calibrate_compressed(&shock_sensor);
+    CHECK(shock_sensor.inverted);
+}
+
+static void linear_noise_does_not_reverse_direction(void) {
+    fake_adc[SHOCK_ADC] = 500;
+    fake_adc_noise = 15;
+    shock_sensor.calibrate_expanded(&shock_sensor);
+    fake_adc[SHOCK_ADC] = 495; // barely moved
+    shock_sensor.calibrate_compressed(&shock_sensor);
+    CHECK(!shock_sensor.inverted);
+}
+
+static void linear_baseline_is_averaged(void) {
+    fake_adc[SHOCK_ADC] = 500;
+    fake_adc_noise = 8;
+    shock_sensor.calibrate_expanded(&shock_sensor);
+    CHECK_INT(shock_sensor.baseline, 500);
 }
 
 static void rotational_measures_from_baseline(void) {
@@ -92,8 +122,11 @@ static void rotational_reports_failed_read(void) {
 
 void travel_tests(void) {
     RUN(linear_measures_from_baseline);
-    KNOWN_ISSUE(1, linear_below_baseline_reads_zero);
-    KNOWN_ISSUE(1, linear_supports_reversed_wiring);
+    RUN(linear_below_baseline_reads_zero);
+    RUN(linear_supports_reversed_wiring);
+    RUN(linear_direction_is_relearned);
+    RUN(linear_noise_does_not_reverse_direction);
+    RUN(linear_baseline_is_averaged);
     RUN(rotational_measures_from_baseline);
     RUN(rotational_handles_wrap_around);
     RUN(rotational_detects_direction);

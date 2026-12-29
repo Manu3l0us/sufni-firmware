@@ -52,10 +52,15 @@ bool gpio_get(uint gpio) {
 // Analog
 
 uint16_t fake_adc[5];
+int fake_adc_noise;
 static uint adc_input;
+static int adc_reads;
 void adc_gpio_init(uint gpio) { (void)gpio; }
 void adc_select_input(uint input) { adc_input = input; }
-uint16_t adc_read(void) { return fake_adc[adc_input]; }
+uint16_t adc_read(void) {
+    int value = fake_adc[adc_input] + (adc_reads++ % 2 == 0 ? fake_adc_noise : -fake_adc_noise);
+    return (uint16_t)(value < 0 ? 0 : value > 4095 ? 4095 : value);
+}
 
 bool on_battery(void) { return true; }
 float read_voltage(void) { return 3.9f; }
@@ -362,6 +367,8 @@ void fakes_reset(void) {
     fake_on_press = NULL;
     adc_input = 0;
     memset(fake_adc, 0, sizeof(fake_adc));
+    fake_adc_noise = 0;
+    adc_reads = 0;
     memset(fake_as5600, 0, sizeof(fake_as5600));
     for (int i = 0; i < 2; i++) { fake_as5600[i].connected = fake_as5600[i].magnet = true; }
     display_log[0] = 0;
