@@ -79,5 +79,9 @@ These just need to be connected to the Pico's `AGND`, `3V3` output, and the opam
 pins indicated on the schematic. If you want to change the default design, the ADC
 to use can be configured in `~/firmware/src/fw/hardware_config.h`.
 
+**⚠️ The schematic labels the shock sensor input `ADC2`, but the firmware reads it on
+`ADC1`: `GPIO27`, physical pin 32 of the Pico.** The fork sensor uses `ADC0`: `GPIO26`,
+physical pin 31. Follow these pins when wiring.
+
 **📝 NOTE:**: with linear potentiometers, the sensor indicators on the status screen
 will always indicate the presence of sensors, even when they are not connected.

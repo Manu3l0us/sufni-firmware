@@ -29,7 +29,7 @@ static bool has_any_recordable_sensor(struct calibration_ctx *ctx) {
 // Idle display update
 static void idle_update(struct calibration_ctx *ctx, const char *message) {
     bool battery = on_battery();
-    uint8_t voltage_pct = ((read_voltage() - BATTERY_MIN_V) / BATTERY_RANGE) * 100;
+    uint8_t voltage_pct = battery_percentage(read_voltage());
 
     char battery_str[5] = " PWR";
     if (battery) {

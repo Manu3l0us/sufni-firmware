@@ -166,7 +166,7 @@ static void on_idle() {
     if (absolute_time_diff_us(get_absolute_time(), timeout) < 0) {
         timeout = make_timeout_time_ms(500);
 
-        uint8_t voltage_percentage = ((read_voltage() - BATTERY_MIN_V) / BATTERY_RANGE) * 100;
+        uint8_t voltage_percentage = battery_percentage(read_voltage());
         static struct tm tz_tm;
         time_t t = rtc_timestamp();
         localtime_r(&t, &tz_tm);

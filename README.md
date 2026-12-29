@@ -126,7 +126,7 @@ In general, only a single client can connect to the device.
 
 | Key                  | Default          | Description                                                                 |
 | -------------------- | ---------------- | --------------------------------------------------------------------------- |
-| `WIFI_MODE`          | `STA`            | `STA` (join existing network) or `AP` (create access point)                 |
+| `WIFI_MODE`          | `AP`             | `STA` (join existing network) or `AP` (create access point)                 |
 | `STA_SSID`           | `sst`            | SSID for station mode (also accepted as `SSID`)                             |
 | `STA_PSK`            | `changemeplease` | Password for station mode (also accepted as `PSK`)                          |
 | `AP_SSID`            | `SufniDAQ`       | SSID when in AP mode                                                        |
