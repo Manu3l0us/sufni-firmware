@@ -35,7 +35,7 @@
 
 static void halt_with_message(ssd1306_t *disp, const char *message) {
     log_close();
-    display_message(disp, message);
+    display_error(disp, message, "restart to try again");
     while (true) { tight_loop_contents(); }
 }
 
@@ -190,7 +190,7 @@ enum state fw_init(ssd1306_t *disp, struct ds3231 *rtc, struct calibration_ctx *
     init_board_io();
     init_pio_i2c_bus();
     setup_display(disp);
-    display_message(disp, "INIT");
+    display_message(disp, "Starting");
     init_rtc_and_aon_timer(disp, rtc);
     init_storage(disp);
     log_init();
@@ -205,7 +205,7 @@ enum state fw_init(ssd1306_t *disp, struct ds3231 *rtc, struct calibration_ctx *
     if (msc_present()) {
         LOG("INIT", "Entering MSC mode\n");
         log_close();
-        display_message(disp, "MSC MODE");
+        display_message(disp, "USB drive");
         return MSC;
     }
 #endif

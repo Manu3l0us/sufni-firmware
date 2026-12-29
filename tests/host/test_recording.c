@@ -214,6 +214,22 @@ static void all_samples_are_saved(void) {
     check_can_record("00002.SST");
 }
 
+static void display_shows_the_recording_time(void) {
+    setup();
+    start();
+    CHECK(fake_display_showed("file 1, 0 s"));
+    sleep_ms(999);
+    run(1);
+    CHECK(!fake_display_showed("file 1, 1 s"));
+    sleep_ms(2);
+    run(1);
+    CHECK(fake_display_showed("file 1, 1 s"));
+    stop();
+    start();
+    CHECK(fake_display_showed("file 2, 0 s"));
+    stop();
+}
+
 static void removed_card_is_reported_while_recording(void) {
     setup();
     start();
@@ -371,6 +387,7 @@ static void full_card_is_reported(void) {
 
 void recording_tests(void) {
     RUN(all_samples_are_saved);
+    RUN(display_shows_the_recording_time);
     RUN(removed_card_is_reported_while_recording);
     RUN(removed_card_is_reported_when_stopping);
     RUN(stop_right_after_card_error_does_not_freeze);

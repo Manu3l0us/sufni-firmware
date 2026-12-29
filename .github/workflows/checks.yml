@@ -22,6 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: git submodule update --init external/pico-as5600
       - run: make -C tests/host SANITIZE=address,undefined
+      - run: make -C tests/screens
 
   firmware:
     name: Build ${{ matrix.name }}

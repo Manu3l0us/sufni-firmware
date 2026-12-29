@@ -153,7 +153,7 @@ GitHub runs these tests and builds three hardware setups for every pull request.
 
 - `tools/inspect_sst_data.py`: Parses an SST file and prints chunk summary (types, counts, record counts, sample rates).
 - `tools/sst_to_gpx.py`: Extracts GPS chunks from an SST file and generates a GPX track file with Garmin and custom SST extensions.
-- `tools/render_display.py`: Renders mockups of the 128x64 OLED screens for quick UI checks.
+- `tools/render_display.py`: Draws the firmware's 128x64 OLED screens into PNG files, using the real drawing code. Needs GCC, make and Pillow.
 
 ## License
 

@@ -1,0 +1,112 @@
+// Draws the firmware's screens into image files and checks that everything fits on the display.
+#include "../../src/fw/state_views.h"
+
+#include "font.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static ssd1306_t disp;
+static const char *out_dir;
+static int failures;
+
+void ssd1306_clear(ssd1306_t *d) { memset(d, 0, sizeof(*d)); }
+void ssd1306_show(ssd1306_t *d) { (void)d; }
+
+void ssd1306_draw_pixel(ssd1306_t *d, uint32_t x, uint32_t y) {
+    if (x < 128 && y < 64) {
+        d->pixels[y][x] = 1;
+    } else {
+        d->outside++;
+    }
+}
+
+void ssd1306_draw_square(ssd1306_t *d, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+    for (uint32_t i = 0; i < width; i++) {
+        for (uint32_t j = 0; j < height; j++) { ssd1306_draw_pixel(d, x + i, y + j); }
+    }
+}
+
+void ssd1306_draw_string(ssd1306_t *d, uint32_t x, uint32_t y, uint32_t scale, const char *text) {
+    for (; *text != '\0'; text++, x += 6 * scale) {
+        for (uint32_t column = 0; column < 5; column++) {
+            for (uint32_t row = 0; row < 8; row++) {
+                if (font_8x5[5 + (*text - ' ') * 5 + column] & (1u << row)) {
+                    ssd1306_draw_square(d, x + column * scale, y + row * scale, scale, scale);
+                }
+            }
+        }
+    }
+}
+
+static void save(const char *name) {
+    char path[256];
+    snprintf(path, sizeof(path), "%s/%s.pbm", out_dir, name);
+    FILE *f = fopen(path, "w");
+    if (f == NULL) {
+        printf("FAIL       can't write %s\n", path);
+        failures++;
+        return;
+    }
+    fprintf(f, "P1\n128 64\n");
+    for (int y = 0; y < 64; y++) {
+        for (int x = 0; x < 128; x++) { fputc(disp.pixels[y][x] ? '1' : '0', f); }
+        fputc('\n', f);
+    }
+    fclose(f);
+    if (disp.outside > 0) {
+        printf("FAIL       %s doesn't fit on the display\n", name);
+        failures++;
+    } else {
+        printf("ok         %s\n", name);
+    }
+}
+
+int main(int argc, char **argv) {
+    (void)argc;
+    out_dir = argv[1];
+
+    const struct sensor_view_model all = {true, true, 2, 2};
+    const struct sensor_view_model some = {false, true, 1, 2};
+    const struct sensor_view_model no_imu = {true, false, 0, 0};
+
+    display_idle_view(&disp, &(struct idle_view_model){false, 0, true, 14, 37, all});
+    save("idle-usb");
+    display_idle_view(&disp, &(struct idle_view_model){true, 76, false, 0, 0, some});
+    save("idle-battery");
+    display_idle_view(&disp, &(struct idle_view_model){true, 100, true, 20, 48, no_imu});
+    save("idle-full");
+    display_recording_view(&disp, &(struct recording_view_model){754, 42, all});
+    save("recording");
+    display_recording_view(&disp, &(struct recording_view_model){9 * 3600 + 58 * 60 + 9, 65535, some});
+    save("recording-long");
+    display_gps_wait_view(&disp, false, 5, 12.3f);
+    save("gps-searching");
+    display_gps_wait_view(&disp, true, 9, 2.1f);
+    save("gps-ready");
+    display_wifi_view(&disp, "waiting for the app");
+    save("wifi");
+    display_wifi_view(&disp, "transferring files");
+    save("wifi-files");
+
+    static const char *const errors[][2] = {{"SD ERR", "error-card"},  {"BUF ERR", "error-card-slow"},
+                                            {"FILE ERR", "error-file"}, {"CARD ERR", "error-no-card"},
+                                            {"CONF ERR", "error-config"}, {"AON ERR", "error-clock"},
+                                            {"TMR ERR", "error-other"}};
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+        display_error(&disp, errors[i][0], "restart to try again"); // the longest hint
+        save(errors[i][1]);
+    }
+
+    static const char *const messages[][2] = {
+        {"Starting", "starting"},     {"Sensors...", "sensors"},   {"No sensors", "no-sensors"},
+        {"Saving...", "saving"},      {"Connecting", "connecting"}, {"No Wi-Fi", "no-wifi"},
+        {"Wi-Fi error", "wifi-error"}, {"Wi-Fi busy", "wifi-busy"}, {"USB drive", "usb-drive"},
+        {"Sleep...", "sleep"},
+    };
+    for (size_t i = 0; i < sizeof(messages) / sizeof(messages[0]); i++) {
+        display_message(&disp, messages[i][0]);
+        save(messages[i][1]);
+    }
+    return failures > 0;
+}

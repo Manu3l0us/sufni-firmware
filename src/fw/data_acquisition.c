@@ -50,6 +50,8 @@ static uint16_t travel_count = 0;
 static repeating_timer_t travel_timer;
 static volatile bool travel_timer_running = false;
 static ssd1306_t *recording_disp = NULL; // NULL while no recording is open
+static struct recording_view_model recording_view;
+static absolute_time_t recording_start_time;
 // Set by the sampling timers when all buffers are full. The main loop then ends the recording.
 static volatile bool recording_starved = false;
 static uint32_t travel_starvation_count = 0;
@@ -129,7 +131,7 @@ static void recording_stop_timers(void) {
 static void recording_fail(ssd1306_t *disp, const char *message) {
     recording_stop_timers();
     recording_disp = NULL;
-    display_message_with_subtitle(disp, message, "press a button");
+    display_error(disp, message, "press a button");
     state = REC_ERROR;
 }
 
@@ -856,17 +858,22 @@ void recording_reset_buffers(void) {
     critical_section_exit(&recording_buffer_lock);
 }
 
+void recording_get_sensor_view(struct sensor_view_model *view) {
+    *view = (struct sensor_view_model){.fork_available = fork_sensor.available, .shock_available = shock_sensor.available};
+#if HAS_IMU
+    view->imus_expected = (IMU_FRAME != IMU_NONE) + (IMU_FORK != IMU_NONE) + (IMU_REAR != IMU_NONE);
+    view->imus_available = imu_frame.available + imu_fork.available + imu_rear.available;
+#endif
+}
+
 // OPEN reserves the next SST file on core 1; sample buffers are owned by local static pools.
 void recording_start(ssd1306_t *disp) {
     int32_t backend_status = 0;
-    char msg[16];
     bool travel_active;
 
     recording_accepting_samples = false;
     recording_starved = false;
     recording_disp = disp;
-    sprintf(msg, "REC:%s|%s", fork_sensor.available ? "F" : ".", shock_sensor.available ? "S" : ".");
-    display_message(disp, msg);
 
     if (!core1_request_mode(CORE1_MODE_STORAGE)) {
         recording_fail(disp, "STO BUSY");
@@ -893,6 +900,10 @@ void recording_start(ssd1306_t *disp) {
     }
 
     LOG("REC", "Recording to file index %d\n", index);
+    recording_view = (struct recording_view_model){.file_index = (uint16_t)index};
+    recording_get_sensor_view(&recording_view.sensors);
+    display_recording_view(disp, &recording_view);
+    recording_start_time = get_absolute_time();
 
 #if HAS_IMU
     bool temperature_active = recording_has_temperature_source();
@@ -937,6 +948,17 @@ void recording_start(ssd1306_t *disp) {
 #endif
 }
 
+// Shows the recording time. Must not run while the display and an IMU share the SPI bus: the IMU is read in interrupts.
+static void recording_update_view(void) {
+#if !(defined(SPI_DISPLAY) && (defined(IMU_FRAME_SPI) || defined(IMU_FORK_SPI) || defined(IMU_REAR_SPI)))
+    uint32_t seconds = (uint32_t)(absolute_time_diff_us(recording_start_time, get_absolute_time()) / 1000000);
+    if (seconds != recording_view.elapsed_seconds) {
+        recording_view.elapsed_seconds = seconds;
+        display_recording_view(recording_disp, &recording_view);
+    }
+#endif
+}
+
 void recording_service(void) {
     int32_t backend_status = 0;
 
@@ -953,7 +975,9 @@ void recording_service(void) {
         core1_wait_for_event(CORE1_DISPATCH_EVENT_BACKEND_ERROR, &backend_status);
         recording_log_backend_status("Storage backend failed", backend_status);
         recording_fail(recording_disp, "SD ERR");
+        return;
     }
+    recording_update_view();
 }
 
 void recording_stop(void) {

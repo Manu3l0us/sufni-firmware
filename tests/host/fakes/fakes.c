@@ -243,7 +243,7 @@ bool i2c_recover_bus(i2c_inst_t *i2c, uint sda_gpio, uint scl_gpio, uint baudrat
 // ----------------------------------------------------------------------------
 // Display
 
-static char display_log[4096];
+static char display_log[65536];
 
 static void display_record(const char *text) {
     size_t used = strlen(display_log);
@@ -263,6 +263,15 @@ void display_message(ssd1306_t *disp, const char *message) {
 void display_message_with_subtitle(ssd1306_t *disp, const char *message, const char *subtitle) {
     display_message(disp, message);
     display_record(subtitle);
+}
+void display_error(ssd1306_t *disp, const char *code, const char *hint) {
+    display_message_with_subtitle(disp, code, hint);
+}
+void display_recording_view(ssd1306_t *disp, const struct recording_view_model *model) {
+    char text[32];
+    (void)disp;
+    snprintf(text, sizeof(text), "file %u, %lu s", model->file_index, (unsigned long)model->elapsed_seconds);
+    display_record(text);
 }
 void ssd1306_clear(ssd1306_t *disp) { (void)disp; }
 void ssd1306_show(ssd1306_t *disp) { (void)disp; }

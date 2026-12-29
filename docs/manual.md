@@ -58,7 +58,7 @@ When the device boots, it goes to one of three places:
 2. **USB Mass Storage** - if the device is connected to a computer over USB at boot. The microSD card appears as a removable drive on your computer. Normal recording and server functions are unavailable in this mode. To leave it, unplug USB and let the device reboot.
 3. **Idle** - the normal home screen, showing time, battery, and sensor status.
 
-The idle screen also tells you which sensors are connected. If a sensor you expect is missing, check the wiring before starting a recording. The device polls for sensors continuously while idle, so plugging one in usually shows up on the screen within a second.
+The idle screen also tells you which sensors are connected: a check mark means the sensor answers, a cross means it does not. The time shows `--:--` until the clock has been set. If a sensor you expect is missing, check the wiring before starting a recording. The device polls for sensors continuously while idle, so plugging one in usually shows up on the screen within a second.
 
 ## Calibration
 
@@ -120,7 +120,9 @@ What happens next depends on whether GPS is enabled and present:
 
   ![recording](pics/screens/recording.png)
 
-  The two characters after `REC:` show which travel sensors are actually streaming to the file: `F` for fork, `S` for shock, and `.` for any sensor that was not detected at recording start.
+  The large digits show the recording time, and the number at the top right is the file number. The bottom row shows which sensors are being recorded: a check mark for those that were found when the recording started, a cross for those that were not. If only some of the IMUs were found, the row shows how many, for example `IMU1/2`.
+
+  If your display and an IMU are both connected over SPI, they share a bus. The recording time then stays at `00:00` while recording.
 
 - **GPS enabled and available**: the device goes to the **GPS wait** screen first.
 
@@ -130,7 +132,7 @@ When you start a recording with GPS configured and available, the device first g
 
 ![gps searching](pics/screens/gps_searching.png)
 
-`SAT` is the number of satellites currently in view; `EPE` is the estimated position error in meters. The fix gets more reliable as `SAT` grows and `EPE` shrinks.
+The screen shows how many satellites are in view and the estimated accuracy in meters. The fix gets more reliable as the number of satellites grows and the accuracy value shrinks.
 
 The flow from here:
 
@@ -153,10 +155,10 @@ Do not unplug power or remove the SD card while recording. Always stop first.
 
 The screen shows what happened until you press a button. The device then returns to the idle screen, and you can record again without turning it off.
 
-- `SD ERR`: writing to the card failed. Check that the card is in properly and not full. The last seconds before the error may be missing from the file.
-- `BUF ERR`: the card was too slow and the memory filled up. Try another card.
-- `FILE ERR`: the recording couldn't be created on the card.
-- `CARD ERR`: the card doesn't respond. Check that it is in properly.
+- `Card error`: writing to the card failed. Check that the card is in properly and not full. The last seconds before the error may be missing from the file.
+- `Card slow`: the card was too slow and the memory filled up. Try another card.
+- `File error`: the recording couldn't be created on the card.
+- `No card`: the card doesn't respond. Check that it is in properly.
 
 ## Sleep and wake
 

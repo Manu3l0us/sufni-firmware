@@ -1,54 +1,161 @@
 #include "state_views.h"
 
+#include "hardware_config.h"
+#include "ui_draw.h"
+
 #include <stdio.h>
+#include <string.h>
+
+#define TITLE_SCALE  2
+#define DIGIT_SCALE  4
+#define DIGITS_Y     16
+#define BOTTOM_ROW_Y 56
+
+static const struct {
+    const char *code;
+    const char *title;
+    const char *line1;
+    const char *line2;
+} errors[] = {
+    {"SD ERR", "Card error", "Writing failed. Card", "loose or full?"},
+    {"BUF ERR", "Card slow", "The memory filled up.", "Try another card."},
+    {"FILE ERR", "File error", "Couldn't create the", "recording. Card full?"},
+    {"CARD ERR", "No card", "The SD card doesn't", "answer. Is it in?"},
+    {"CONF ERR", "Bad CONFIG", "Check the CONFIG file", "on the SD card."},
+    {"AON ERR", "Clock error", "The internal clock", "didn't start."},
+};
+
+void display_message(ssd1306_t *disp, const char *message) {
+    ssd1306_clear(disp);
+    ui_draw_text_centered(disp, 24, TITLE_SCALE, message);
+    ssd1306_show(disp);
+}
+
+void display_message_with_subtitle(ssd1306_t *disp, const char *message, const char *subtitle) {
+    ssd1306_clear(disp);
+    ui_draw_text_centered(disp, 14, TITLE_SCALE, message);
+    ui_draw_small_centered(disp, 40, subtitle);
+    ssd1306_show(disp);
+}
+
+void display_error(ssd1306_t *disp, const char *code, const char *hint) {
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+        if (strcmp(errors[i].code, code) == 0) {
+            ssd1306_clear(disp);
+            ui_draw_text_centered(disp, 0, TITLE_SCALE, errors[i].title);
+            ui_draw_small_centered(disp, 22, errors[i].line1);
+            ui_draw_small_centered(disp, 33, errors[i].line2);
+            ui_draw_small_centered(disp, BOTTOM_ROW_Y, hint);
+            ssd1306_show(disp);
+            return;
+        }
+    }
+    display_message_with_subtitle(disp, code, hint);
+}
+
+void display_wifi_view(ssd1306_t *disp, const char *status) {
+    ssd1306_clear(disp);
+    uint32_t width = 2 * UI_ICON_SIZE + ui_text_width(TITLE_SCALE, "Wi-Fi");
+    uint32_t x = (DISPLAY_WIDTH - width) / 2;
+    ui_draw_icon(disp, x, 18, UI_ICON_WIFI);
+    ui_draw_text(disp, x + 2 * UI_ICON_SIZE, 14, TITLE_SCALE, "Wi-Fi");
+    ui_draw_small_centered(disp, 40, status);
+    ssd1306_show(disp);
+}
 
 void display_gps_wait_view(ssd1306_t *disp, bool fix_ready, uint8_t satellites, float epe) {
     ssd1306_clear(disp);
 
     if (fix_ready) {
-        ssd1306_draw_string(disp, 0, 0, 2, "GPS OK");
-        ssd1306_draw_string(disp, 0, 24, 1, "press to start");
+        ui_draw_text_centered(disp, 14, TITLE_SCALE, "GPS ready");
+        ui_draw_small_centered(disp, BOTTOM_ROW_Y, "Left: start");
     } else {
-        char status[20];
+        char status[24];
 
-        snprintf(status, sizeof(status), "SAT:%d EPE:%.1f", satellites, epe);
-        ssd1306_draw_string(disp, 0, 0, 2, "GPS...");
-        ssd1306_draw_string(disp, 0, 24, 1, status);
+        ui_draw_text_centered(disp, 4, TITLE_SCALE, "GPS...");
+        snprintf(status, sizeof(status), "%d satellites", satellites);
+        ui_draw_small_centered(disp, 26, status);
+        if (epe > 0.0f && epe < 1000.0f) {
+            snprintf(status, sizeof(status), "accuracy %.1f m", epe);
+            ui_draw_small_centered(disp, 37, status);
+        }
+        ui_draw_small_centered(disp, BOTTOM_ROW_Y, "Left: skip GPS");
     }
 
     ssd1306_show(disp);
 }
 
-void display_idle_view(ssd1306_t *disp, const struct idle_view_model *model) {
-    char battery_str[] = " PWR";
-    char time_str[] = "00:00";
+static uint32_t draw_sensor(ssd1306_t *disp, uint32_t x, bool available, const char *name) {
+    ui_draw_icon(disp, x, BOTTOM_ROW_Y, available ? UI_ICON_CHECK : UI_ICON_CROSS);
+    ssd1306_draw_string(disp, x + UI_ICON_SIZE + 1, BOTTOM_ROW_Y, 1, name);
+    return x + UI_ICON_SIZE + 1 + strlen(name) * 6;
+}
 
-    if (model->battery_power) {
-        if (model->voltage_percentage > 99) {
-            snprintf(battery_str, sizeof(battery_str), "FULL");
-        } else {
-            snprintf(battery_str, sizeof(battery_str), "% 3d%%", model->voltage_percentage);
+static void draw_sensors(ssd1306_t *disp, const struct sensor_view_model *sensors) {
+    uint32_t x = draw_sensor(disp, 0, sensors->fork_available, "Fork");
+    x = draw_sensor(disp, x + 3, sensors->shock_available, "Shock");
+    if (sensors->imus_expected > 0) {
+        char name[16] = "IMU";
+        if (sensors->imus_available > 0 && sensors->imus_available < sensors->imus_expected) {
+            snprintf(name, sizeof(name), "IMU%u/%u", sensors->imus_available, sensors->imus_expected);
         }
+        draw_sensor(disp, x + 3, sensors->imus_available >= sensors->imus_expected, name);
     }
+}
 
-    snprintf(time_str, sizeof(time_str), "%02d:%02d", model->hour, model->minute);
+void display_idle_view(ssd1306_t *disp, const struct idle_view_model *model) {
+    char text[8] = "--:--";
 
     ssd1306_clear(disp);
-    ssd1306_draw_string(disp, 96, 0, 1, battery_str);
-    ssd1306_draw_string(disp, 0, 0, 2, time_str);
+    ssd1306_draw_string(disp, 0, 0, 1, "Ready");
 
-    if (model->fork_available) {
-        ssd1306_draw_string(disp, 0, 24, 1, "fork");
-    }
-    if (model->shock_available) {
-        ssd1306_draw_string(disp, 30, 24, 1, "shock");
-    }
-    if (model->imu_frame_available) {
-        ssd1306_draw_string(disp, 63, 24, 1, "iFra");
-    }
-    if (model->imu_fork_available) {
-        ssd1306_draw_string(disp, 90, 24, 1, "iFor");
+    if (model->battery_power) {
+        char percentage[8];
+        uint8_t level = model->voltage_percentage > 100 ? 100 : model->voltage_percentage;
+        snprintf(percentage, sizeof(percentage), "%u%%", level);
+        ui_draw_battery(disp, DISPLAY_WIDTH - 16, 0, level);
+        ssd1306_draw_string(disp, DISPLAY_WIDTH - 20 - strlen(percentage) * 6, 0, 1, percentage);
+    } else {
+        ui_draw_small_right(disp, 0, "USB");
+        ui_draw_icon(disp, DISPLAY_WIDTH - 28, 0, UI_ICON_PLUG);
     }
 
+    if (model->time_known) {
+        snprintf(text, sizeof(text), "%02u:%02u", model->hour, model->minute);
+    }
+    ui_draw_text_centered(disp, DIGITS_Y, DIGIT_SCALE, text);
+    draw_sensors(disp, &model->sensors);
+    ssd1306_show(disp);
+}
+
+void display_recording_view(ssd1306_t *disp, const struct recording_view_model *model) {
+    char text[16];
+    uint32_t hours = model->elapsed_seconds / 3600;
+    uint32_t minutes = model->elapsed_seconds / 60 % 60;
+    uint32_t seconds = model->elapsed_seconds % 60;
+
+    ssd1306_clear(disp);
+
+    if (seconds % 2 == 0) { // blinks to show that the recording is alive
+        ssd1306_draw_square(disp, 1, 0, 5, 7);
+        ssd1306_draw_square(disp, 0, 1, 7, 5);
+    }
+    ssd1306_draw_string(disp, 11, 0, 1, "REC");
+    snprintf(text, sizeof(text), "%05u", model->file_index);
+    ui_draw_small_right(disp, 0, text);
+    ui_draw_icon(disp, DISPLAY_WIDTH - 40, 0, UI_ICON_CARD);
+
+    if (hours == 0) {
+        snprintf(text, sizeof(text), "%02lu:%02lu", (unsigned long)minutes, (unsigned long)seconds);
+        ui_draw_text_centered(disp, DIGITS_Y, DIGIT_SCALE, text);
+    } else {
+        char small[4];
+        snprintf(text, sizeof(text), "%lu:%02lu", (unsigned long)hours, (unsigned long)minutes);
+        snprintf(small, sizeof(small), "%02lu", (unsigned long)seconds);
+        ui_draw_text(disp, 0, DIGITS_Y, DIGIT_SCALE, text); // not centered, so that it never moves
+        ui_draw_text(disp, ui_text_width(DIGIT_SCALE, text) + 6, DIGITS_Y + 14, TITLE_SCALE, small);
+    }
+
+    draw_sensors(disp, &model->sensors);
     ssd1306_show(disp);
 }
