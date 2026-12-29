@@ -32,8 +32,11 @@ absolute_time_t make_timeout_time_ms(uint32_t ms) { return now_us + ms * 1000ull
 int64_t absolute_time_diff_us(absolute_time_t from, absolute_time_t to) { return (int64_t)(to - from); }
 void sleep_ms(uint32_t ms) { now_us += ms * 1000ull; }
 uint64_t time_us_64(void) { return now_us; }
+volatile int fake_idle_loops;
+
 void tight_loop_contents(void) {
     now_us += 1;
+    fake_idle_loops++;
     sched_yield();
 }
 
@@ -279,6 +282,7 @@ static struct {
     char name[32];
     uint8_t data[MAX_SIZE];
     size_t size;
+    _Atomic size_t synced_size;
 } files[MAX_FILES];
 
 int fake_disk_space_left;
@@ -340,6 +344,11 @@ void fake_file_put(const char *path, const void *data, size_t len) {
     files[i].size = len;
 }
 
+int fake_file_synced_size(const char *path) {
+    int i = find_file(path);
+    return i < 0 ? -1 : (int)files[i].synced_size;
+}
+
 int fake_file_size(const char *path) {
     int i = find_file(path);
     return i < 0 ? -1 : (int)files[i].size;
@@ -384,8 +393,9 @@ FRESULT f_close(FIL *fp) {
     if (fp->magic != FIL_MAGIC) {
         return FR_INVALID_OBJECT;
     }
+    FRESULT fr = f_sync(fp);
     fp->magic = 0;
-    return card_works() ? FR_OK : FR_DISK_ERR;
+    return fr;
 }
 
 FRESULT f_read(FIL *fp, void *buff, UINT btr, UINT *br) {
@@ -445,7 +455,11 @@ FRESULT f_sync(FIL *fp) {
     if (fp->magic != FIL_MAGIC) {
         return FR_INVALID_OBJECT;
     }
-    return card_works() ? FR_OK : FR_DISK_ERR;
+    if (!card_works()) {
+        return FR_DISK_ERR;
+    }
+    files[fp->file].synced_size = files[fp->file].size;
+    return FR_OK;
 }
 
 FSIZE_t f_tell(FIL *fp) { return fp->pos; }

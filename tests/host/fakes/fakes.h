@@ -31,6 +31,8 @@ extern struct fake_lsm6dso fake_lsm6dso;
 // The left button is pressed as soon as the code waits for it. The hook runs at each press (1, 2, ...).
 extern void (*fake_on_press)(int press);
 
+int fake_file_synced_size(const char *path); // what would be left after a power failure
+
 // Repeating timers. Each call runs every active timer once.
 void fake_run_timers(void);
 int fake_active_timers(void);
@@ -45,4 +47,5 @@ const uint8_t *fake_file_data(const char *path);
 void fake_file_truncate(const char *path, size_t len);
 extern volatile bool fake_card_present; // a removed card must also be restarted by the driver once it is back
 extern volatile bool fake_card_blocked; // writes take forever until this is cleared
+extern volatile int fake_idle_loops; // counts calls of tight_loop_contents
 extern int fake_disk_space_left; // bytes that can still be written; -1 = unlimited

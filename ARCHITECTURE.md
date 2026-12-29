@@ -209,10 +209,12 @@ Core 0 owns `FREE -> FILLING -> READY`. Core 1 owns `READY -> SENDING -> FREE`. 
 
 Recording buffers:
 
-- **Travel**: configurable via `TRAVEL_SAMPLE_RATE` (default 200 Hz), buffer 2048 records (4 bytes each = 8 KB)
-- **IMU**: configurable via `IMU_SAMPLE_RATE` (default 200 Hz), buffer scales with IMU count: `(IMU_COUNT + 1) * 512` records (12 bytes each)
-- **GPS**: fix output rate configurable via `GPS_SAMPLE_RATE` (default 3 Hz), poll interval 200ms, buffer 30 records (46 bytes each). GPS data flows through a callback (`on_gps_fix`) rather than a dedicated timer-fill pattern; the callback writes directly to the GPS buffer during `RECORD` state.
+- **Travel**: configurable via `TRAVEL_SAMPLE_RATE` (default 200 Hz), 12 buffers of 512 records (4 bytes each = 2 KB)
+- **IMU**: configurable via `IMU_SAMPLE_RATE` (default 200 Hz), 8 buffers that scale with IMU count: `(IMU_COUNT + 1) * 256` records (12 bytes each)
+- **GPS**: fix output rate configurable via `GPS_SAMPLE_RATE` (default 3 Hz), poll interval 200ms, 24 buffers of 10 records (46 bytes each). GPS data flows through a callback (`on_gps_fix`) rather than a dedicated timer-fill pattern; the callback writes directly to the GPS buffer during `RECORD` state.
 - **Temperature**: recorded from each available temperature-capable IMU at recording start and then every `TEMPERATURE_PERIOD` seconds (default 30). Each record is 13 bytes and carries its own UTC timestamp.
+
+Core 1 syncs the file at least every 2 s while there is new data, so at the default rates a power failure costs about the last 5 s.
 
 Live preview defaults and capacities:
 
