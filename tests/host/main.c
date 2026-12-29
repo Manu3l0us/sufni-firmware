@@ -30,12 +30,12 @@ void run_test(const char *name, void (*fn)(void), int known_issue) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     travel_tests();
+    sst_index_tests();
     imu_tests();
     config_tests();
     calibration_storage_tests();
     calibration_flow_tests();
     sst_format_tests();
-    sst_index_tests();
     printf("\n%d passed, %d failed, %d known issues\n", passed, failed, known);
     return failed ? 1 : 0;
 }
