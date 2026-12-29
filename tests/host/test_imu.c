@@ -118,18 +118,22 @@ static void lsm6dso_reads_one_g_at_rest(void) {
     CHECK_NEAR(g[2], 1, 0.001);
 }
 
-static void lsm6dso_measures_hits_above_8_g(void) {
+static void lsm6dso_hits_stop_at_full_scale(void) {
     struct imu_sensor imu = new_lsm6dso();
     const float c = 0.70710678f;
     float g[3];
-    fake_lsm6dso.accel_g[2] = 15;
+    fake_lsm6dso.accel_g[2] = 7;
     read_g(&imu, g);
-    CHECK_NEAR(g[2], 15, 0.01);
+    CHECK_NEAR(g[2], 7, 0.01);
+    fake_lsm6dso.accel_g[2] = 12; // beyond the sensor's own range
+    read_g(&imu, g);
+    CHECK_NEAR(g[2], 8, 0.01);
 
+    // 9.9 g along one bike axis, although neither sensor axis is at its limit
     imu.calibration.rotation = (struct imu_rotation){.matrix = {{c, c, 0}, {-c, c, 0}, {0, 0, 1}}};
     fake_lsm6dso.accel_g[0] = fake_lsm6dso.accel_g[1] = 7;
     read_g(&imu, g);
-    CHECK_NEAR(g[0], 9.9, 0.01);
+    CHECK_NEAR(g[0], 8, 0.01);
 }
 
 void imu_tests(void) {
@@ -138,5 +142,5 @@ void imu_tests(void) {
     RUN(calibration_finds_mounting_orientation);
     RUN(large_hits_are_clamped);
     RUN(lsm6dso_reads_one_g_at_rest);
-    RUN(lsm6dso_measures_hits_above_8_g);
+    RUN(lsm6dso_hits_stop_at_full_scale);
 }
