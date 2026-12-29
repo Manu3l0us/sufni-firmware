@@ -1,6 +1,8 @@
 #include "test.h"
 
 #include "../../src/sensor/imu/imu_sensor.h"
+#include "../../src/sensor/imu/lsm6dso.h"
+#include "hardware/i2c.h"
 
 #include <string.h>
 
@@ -83,11 +85,58 @@ static void large_hits_are_clamped(void) {
     imu_sensor_read(&imu, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
     CHECK_INT(v[0], INT16_MAX);
     CHECK_INT(v[3], INT16_MAX);
+    set_raw(-7 * G, -7 * G, 0, -30000, -30000, 0);
+    imu_sensor_read(&imu, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+    CHECK_INT(v[0], INT16_MIN);
+    CHECK_INT(v[3], INT16_MIN);
+}
+
+static struct imu_sensor new_lsm6dso(void) {
+    struct imu_sensor imu = {.protocol = IMU_PROTOCOL_I2C,
+                             .comm.i2c = {i2c0, 0x6b, 8, 9},
+                             .calibration = IMU_CALIBRATION_DEFAULT,
+                             .init = lsm6dso_init,
+                             .check_availability = lsm6dso_check_availability,
+                             .read_raw = lsm6dso_read_raw};
+    CHECK(imu_sensor_init(&imu));
+    return imu;
+}
+
+// Reads the acceleration in g, using the scale that is stored in recordings.
+static void read_g(struct imu_sensor *imu, float g[3]) {
+    int16_t a[3], unused[3];
+    imu_sensor_read(imu, &a[0], &a[1], &a[2], &unused[0], &unused[1], &unused[2]);
+    for (int i = 0; i < 3; i++) { g[i] = a[i] / imu->accel_lsb_per_g; }
+}
+
+static void lsm6dso_reads_one_g_at_rest(void) {
+    struct imu_sensor imu = new_lsm6dso();
+    float g[3];
+    fake_lsm6dso.accel_g[2] = 1;
+    read_g(&imu, g);
+    CHECK_NEAR(g[0], 0, 0.001);
+    CHECK_NEAR(g[2], 1, 0.001);
+}
+
+static void lsm6dso_measures_hits_above_8_g(void) {
+    struct imu_sensor imu = new_lsm6dso();
+    const float c = 0.70710678f;
+    float g[3];
+    fake_lsm6dso.accel_g[2] = 15;
+    read_g(&imu, g);
+    CHECK_NEAR(g[2], 15, 0.01);
+
+    imu.calibration.rotation = (struct imu_rotation){.matrix = {{c, c, 0}, {-c, c, 0}, {0, 0, 1}}};
+    fake_lsm6dso.accel_g[0] = fake_lsm6dso.accel_g[1] = 7;
+    read_g(&imu, g);
+    CHECK_NEAR(g[0], 9.9, 0.01);
 }
 
 void imu_tests(void) {
     RUN(uncalibrated_values_pass_through);
     RUN(bias_and_temperature_are_compensated);
     RUN(calibration_finds_mounting_orientation);
-    KNOWN_ISSUE(4, large_hits_are_clamped);
+    RUN(large_hits_are_clamped);
+    RUN(lsm6dso_reads_one_g_at_rest);
+    RUN(lsm6dso_measures_hits_above_8_g);
 }

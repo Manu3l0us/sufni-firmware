@@ -10,6 +10,7 @@ SRCS := $(wildcard *.c) fakes/fakes.c \
 	$(ROOT)/src/sensor/travel/linear.c \
 	$(ROOT)/src/sensor/travel/rotational.c \
 	$(ROOT)/src/sensor/imu/imu_sensor.c \
+	$(ROOT)/src/sensor/imu/lsm6dso.c \
 	$(ROOT)/src/util/config.c \
 	$(ROOT)/src/fw/calibration_storage.c \
 	$(ROOT)/src/fw/calibration_flow.c \

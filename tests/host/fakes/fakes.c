@@ -5,6 +5,8 @@
 #include "ff_stdio.h"
 #include "hardware/adc.h"
 #include "hardware/i2c.h"
+#include "hardware/spi.h"
+#include "pico/error.h"
 #include "pico/stdlib.h"
 #include "ssd1306.h"
 
@@ -17,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define I2C_ERROR (-1) // any negative value is a failure
+#define I2C_ERROR PICO_ERROR_GENERIC
 
 // ----------------------------------------------------------------------------
 // Time and buttons
@@ -35,6 +37,8 @@ static int button_reads;
 void gpio_init(uint gpio) { (void)gpio; }
 void gpio_set_function(uint gpio, int function) { (void)gpio, (void)function; }
 void gpio_pull_up(uint gpio) { (void)gpio; }
+void gpio_set_dir(uint gpio, bool out) { (void)gpio, (void)out; }
+void gpio_put(uint gpio, bool value) { (void)gpio, (void)value; }
 
 // Pins are active low. Reads of the left button alternate: released, pressed, released, pressed, ...
 bool gpio_get(uint gpio) {
@@ -66,7 +70,7 @@ bool on_battery(void) { return true; }
 float read_voltage(void) { return 3.9f; }
 
 // ----------------------------------------------------------------------------
-// I2C with an AS5600 on each bus
+// I2C with an AS5600 on each bus and an LSM6DSO on the first
 
 i2c_inst_t fake_i2c[2] = {{0}, {1}};
 struct fake_as5600 fake_as5600[2];
@@ -90,6 +94,51 @@ static uint8_t as5600_reg(struct fake_as5600 *dev, uint8_t reg) {
     }
 }
 
+struct fake_lsm6dso fake_lsm6dso;
+
+static uint8_t lsm6dso_reg(uint8_t reg) {
+    if (reg == 0x0f) {
+        return 0x6c;
+    }
+    if (reg >= 0x28 && reg <= 0x2d) {
+        // Counts per g for the FS_XL bits of CTRL1_XL: 2, 16, 4 and 8 g
+        static const float counts_per_g[4] = {16384, 2048, 8192, 4096};
+        float value = fake_lsm6dso.accel_g[(reg - 0x28) / 2] * counts_per_g[fake_lsm6dso.regs[0x10] >> 2 & 3];
+        int16_t counts = (int16_t)(value > 32767 ? 32767 : value < -32768 ? -32768 : value);
+        return (reg & 1) ? (uint16_t)counts >> 8 : counts & 0xff;
+    }
+    return fake_lsm6dso.regs[reg];
+}
+
+static int lsm6dso_transfer(const uint8_t *src, uint8_t *dst, size_t len) {
+    if (!fake_lsm6dso.connected) {
+        return I2C_ERROR;
+    }
+    if (dst) {
+        for (size_t i = 0; i < len; i++) { dst[i] = lsm6dso_reg(fake_lsm6dso.pointer++); }
+    } else {
+        fake_lsm6dso.pointer = src[0];
+        for (size_t i = 1; i < len; i++) { fake_lsm6dso.regs[fake_lsm6dso.pointer++] = src[i]; }
+    }
+    return (int)len;
+}
+
+uint spi_init(spi_inst_t *spi, uint baudrate) {
+    (void)spi;
+    return baudrate;
+}
+void spi_set_format(spi_inst_t *spi, uint data_bits, int cpol, int cpha, int order) {
+    (void)spi, (void)data_bits, (void)cpol, (void)cpha, (void)order;
+}
+int spi_write_blocking(spi_inst_t *spi, const uint8_t *src, size_t len) {
+    (void)spi, (void)src, (void)len;
+    abort();
+}
+int spi_read_blocking(spi_inst_t *spi, uint8_t repeated_tx_data, uint8_t *dst, size_t len) {
+    (void)spi, (void)repeated_tx_data, (void)dst, (void)len;
+    abort();
+}
+
 uint i2c_init(i2c_inst_t *i2c, uint baudrate) {
     (void)i2c;
     return baudrate;
@@ -98,6 +147,9 @@ uint i2c_init(i2c_inst_t *i2c, uint baudrate) {
 int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop) {
     struct fake_as5600 *dev = &fake_as5600[i2c->index];
     (void)nostop;
+    if (i2c == i2c0 && addr == 0x6b && len > 0) {
+        return lsm6dso_transfer(src, NULL, len);
+    }
     if (addr != 0x36 || !dev->connected || len == 0) {
         return I2C_ERROR;
     }
@@ -109,6 +161,9 @@ int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t
 int i2c_read_blocking(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop) {
     struct fake_as5600 *dev = &fake_as5600[i2c->index];
     (void)nostop;
+    if (i2c == i2c0 && addr == 0x6b) {
+        return lsm6dso_transfer(NULL, dst, len);
+    }
     if (addr != 0x36 || !dev->connected) {
         return I2C_ERROR; // dst is left untouched, like the SDK
     }
@@ -371,6 +426,8 @@ void fakes_reset(void) {
     adc_reads = 0;
     memset(fake_as5600, 0, sizeof(fake_as5600));
     for (int i = 0; i < 2; i++) { fake_as5600[i].connected = fake_as5600[i].magnet = true; }
+    memset(&fake_lsm6dso, 0, sizeof(fake_lsm6dso));
+    fake_lsm6dso.connected = true;
     display_log[0] = 0;
     memset(files, 0, sizeof(files));
     fake_disk_space_left = -1;
