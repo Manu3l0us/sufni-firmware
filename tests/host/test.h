@@ -42,7 +42,7 @@ void run_test(const char *name, void (*fn)(void), int known_issue);
 void travel_tests(void);
 void imu_tests(void);
 void config_tests(void);
+void recording_tests(void);
 void calibration_storage_tests(void);
 void calibration_flow_tests(void);
 void sst_format_tests(void);
-void recording_tests(void);
