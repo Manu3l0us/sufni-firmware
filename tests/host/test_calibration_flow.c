@@ -19,6 +19,7 @@ static struct calibration_ctx ctx = {.fork = &fork_sensor,
                                      .disp = &disp};
 static int step;
 static int unplug_fork_at;
+static bool shock_reversed;
 
 static void read_raw(struct imu_sensor *imu, int16_t raw[6]) {
     (void)imu;
@@ -33,10 +34,10 @@ static void rider(int press) {
     step = press;
     if (press == 1) {
         fake_as5600[0].angle = 1000;
-        fake_adc[SHOCK_ADC] = 500;
+        fake_adc[SHOCK_ADC] = shock_reversed ? 3500 : 500;
     } else if (press == 2) {
         fake_as5600[0].angle = 1900;
-        fake_adc[SHOCK_ADC] = 2500;
+        fake_adc[SHOCK_ADC] = shock_reversed ? 1500 : 2500;
     }
     if (press == unplug_fork_at) {
         fake_as5600[0].connected = false;
@@ -46,6 +47,7 @@ static void rider(int press) {
 static void setup(void) {
     step = 0;
     unplug_fork_at = 0;
+    shock_reversed = false;
     imu_fork = (struct imu_sensor){.available = true,
                                    .read_raw = read_raw,
                                    .check_availability = imu_present,
@@ -71,6 +73,17 @@ static void complete_calibration_is_saved_and_applied(void) {
     fake_as5600[0].angle = 1300;
     fake_adc[SHOCK_ADC] = 900;
     CHECK_INT(fork_sensor.measure(&fork_sensor), 300);
+    CHECK_INT(shock_sensor.measure(&shock_sensor), 400);
+}
+
+static void reversed_shock_survives_restart(void) {
+    setup();
+    shock_reversed = true;
+    CHECK(calibration_run(&ctx));
+    shock_sensor.baseline = 0;
+    shock_sensor.inverted = false;
+    CHECK(calibration_apply_to_sensors(&ctx));
+    fake_adc[SHOCK_ADC] = 3100;
     CHECK_INT(shock_sensor.measure(&shock_sensor), 400);
 }
 
@@ -100,6 +113,7 @@ static void no_calibration_file_means_not_ready(void) {
 
 void calibration_flow_tests(void) {
     RUN(complete_calibration_is_saved_and_applied);
+    RUN(reversed_shock_survives_restart);
     RUN(no_calibration_file_means_not_ready);
     KNOWN_ISSUE(2, fork_missing_when_extended);
     KNOWN_ISSUE(2, fork_missing_when_compressed);
