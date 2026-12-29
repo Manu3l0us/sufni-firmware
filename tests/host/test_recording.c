@@ -101,8 +101,8 @@ static void read_raw(struct imu_sensor *imu, int16_t raw[6]) {
 }
 
 static void start(void) {
-    if (storage_card_failed() && !storage_restart_card()) {
-        state = IDLE;
+    if (!storage_card_ready()) {
+        state = REC_ERROR; // with CARD ERR on the display
         return;
     }
     recording_reset_buffers();
@@ -148,7 +148,7 @@ static void setup(void) {
                                    .accel_lsb_per_g = 4096,
                                    .gyro_lsb_per_dps = 28.57f};
     state = IDLE;
-    storage_restart_card(); // forget errors from the previous test
+    storage_card_ready(); // forget errors from the previous test
 }
 
 // Counts samples and checks that the file consists of complete, correct chunks.
@@ -226,7 +226,7 @@ static void removed_card_is_reported_while_recording(void) {
 
     // Without a card, recording doesn't start.
     start();
-    CHECK_INT(state, IDLE);
+    CHECK_INT(state, REC_ERROR);
 
     // Card back in: works again without a restart of the device
     fake_card_present = true;
@@ -324,13 +324,32 @@ static void power_failure_loses_at_most_5_seconds(void) {
     }
 }
 
+static void card_removed_while_idle_is_noticed(void) {
+    setup();
+    check_can_record("00001.SST");
+    fake_card_present = false;
+    CHECK(!storage_card_ready());
+    fake_card_present = true;
+    CHECK(storage_card_ready());
+    check_can_record("00002.SST");
+}
+
+static void card_swapped_while_idle_is_restarted(void) {
+    setup();
+    check_can_record("00001.SST");
+    fake_card_present = false;
+    f_stat("INDEX", NULL); // the simulated card notices the removal when it is used
+    fake_card_present = true;
+    check_can_record("00002.SST");
+}
+
 static void unusable_card_is_reported_at_start(void) {
     setup();
-    fake_card_present = false;
+    fake_disk_space_left = 0;
     start();
     CHECK_INT(state, REC_ERROR);
     CHECK(fake_display_showed("FILE ERR"));
-    fake_card_present = true;
+    fake_disk_space_left = -1;
     check_can_record("00001.SST");
 }
 
@@ -359,6 +378,8 @@ void recording_tests(void) {
     RUN(stop_with_full_buffers_does_not_freeze);
     RUN(stopping_twice_does_not_freeze);
     RUN(power_failure_loses_at_most_5_seconds);
+    RUN(card_removed_while_idle_is_noticed);
+    RUN(card_swapped_while_idle_is_restarted);
     RUN(unusable_card_is_reported_at_start);
     RUN(full_card_is_reported);
 }
