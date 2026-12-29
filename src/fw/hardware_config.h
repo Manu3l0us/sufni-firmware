@@ -130,10 +130,12 @@
 #define IMU_FRAME_PIN_CS   13
 #else
 #define IMU_FRAME_I2C_INST i2c1
+#ifndef IMU_FRAME_ADDRESS
 #if IMU_FRAME == IMU_MPU6050
 #define IMU_FRAME_ADDRESS 0x68
 #else
 #define IMU_FRAME_ADDRESS 0x6B
+#endif
 #endif
 #define IMU_FRAME_PIN_SDA 14
 #define IMU_FRAME_PIN_SCL 15
@@ -154,10 +156,12 @@
 #define IMU_FORK_PIN_CS   13
 #else
 #define IMU_FORK_I2C_INST i2c0
+#ifndef IMU_FORK_ADDRESS
 #if IMU_FORK == IMU_MPU6050
 #define IMU_FORK_ADDRESS 0x68
 #else
 #define IMU_FORK_ADDRESS 0x6B
+#endif
 #endif
 #define IMU_FORK_PIN_SDA 8
 #define IMU_FORK_PIN_SCL 9
@@ -178,10 +182,12 @@
 #define IMU_REAR_PIN_CS   13
 #else
 #define IMU_REAR_I2C_INST i2c0
+#ifndef IMU_REAR_ADDRESS
 #if IMU_REAR == IMU_MPU6050
 #define IMU_REAR_ADDRESS 0x68
 #else
 #define IMU_REAR_ADDRESS 0x6B
+#endif
 #endif
 #define IMU_REAR_PIN_SDA 8
 #define IMU_REAR_PIN_SCL 9

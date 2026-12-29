@@ -21,12 +21,14 @@ extern struct fake_as5600 fake_as5600[2];
 
 // LSM6DSO at address 0x6B on I2C0. Readings are scaled by the range the driver selects and stop at full scale.
 struct fake_lsm6dso {
+    uint8_t id; // LSM6DSO by default
     bool connected;
     float accel_g[3];
     uint8_t regs[256];
     uint8_t pointer;
 };
 extern struct fake_lsm6dso fake_lsm6dso;
+extern unsigned int fake_i2c_baudrate[2];
 
 // The left button is pressed as soon as the code waits for it. The hook runs at each press (1, 2, ...).
 extern void (*fake_on_press)(int press);

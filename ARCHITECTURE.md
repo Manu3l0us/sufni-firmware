@@ -289,7 +289,7 @@ Interface: `struct imu_sensor` with `init`, `check_availability`, `read_raw`, `r
 | Implementation | File        | Comm       |
 | -------------- | ----------- | ---------- |
 | MPU6050        | `mpu6050.c` | I2C only   |
-| LSM6DSO        | `lsm6dso.c` | I2C or SPI |
+| LSM6DSO, LSM6DS3 | `lsm6dso.c` | I2C or SPI |
 
 Up to 3 IMU positions: **Frame** (on bike frame), **Fork** (on fork lowers), **Rear** (on rear triangle). Each position's chip and protocol are selected independently via cmake variables.
 
@@ -528,6 +528,7 @@ The firmware supports many hardware configurations via cmake cache variables. `g
 | `IMU_FRAME`        | `NONE`, `MPU6050`, `LSM6DSO` | Frame IMU chip                                   |
 | `IMU_FORK`         | `NONE`, `MPU6050`, `LSM6DSO` | Fork IMU chip                                    |
 | `IMU_REAR`         | `NONE`, `MPU6050`, `LSM6DSO` | Rear IMU chip                                    |
+| `IMU_FRAME_ADDRESS`, `IMU_FORK_ADDRESS`, `IMU_REAR_ADDRESS` | e.g. `0x6A` | I2C address, if it isn't the default (`0x6B` for LSM6DSO/LSM6DS3, `0x68` for MPU6050) |
 | `IMU_*_PROTO`      | `I2C`, `SPI`                 | IMU communication protocol (per position)        |
 | `USB_UART_DEBUG`   | `ON`/`OFF`                   | Swap MSC for USB serial debug output             |
 | `CMAKE_BUILD_TYPE` | `Release`, `Debug`           | Debug enables printf logging                     |

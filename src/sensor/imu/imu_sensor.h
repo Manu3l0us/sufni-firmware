@@ -8,6 +8,7 @@
 
 enum imu_type {
     IMU_TYPE_LSM6DSO,
+    IMU_TYPE_LSM6DS3, // detected by the LSM6DSO driver
     IMU_TYPE_MPU6050,
 };
 

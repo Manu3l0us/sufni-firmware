@@ -98,7 +98,7 @@ struct fake_lsm6dso fake_lsm6dso;
 
 static uint8_t lsm6dso_reg(uint8_t reg) {
     if (reg == 0x0f) {
-        return 0x6c;
+        return fake_lsm6dso.id;
     }
     if (reg >= 0x28 && reg <= 0x2d) {
         // Counts per g for the FS_XL bits of CTRL1_XL: 2, 16, 4 and 8 g
@@ -139,10 +139,10 @@ int spi_read_blocking(spi_inst_t *spi, uint8_t repeated_tx_data, uint8_t *dst, s
     abort();
 }
 
-uint i2c_init(i2c_inst_t *i2c, uint baudrate) {
-    (void)i2c;
-    return baudrate;
-}
+uint fake_i2c_baudrate[2];
+
+uint i2c_set_baudrate(i2c_inst_t *i2c, uint baudrate) { return fake_i2c_baudrate[i2c->index] = baudrate; }
+uint i2c_init(i2c_inst_t *i2c, uint baudrate) { return i2c_set_baudrate(i2c, baudrate); }
 
 int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop) {
     struct fake_as5600 *dev = &fake_as5600[i2c->index];
@@ -428,6 +428,7 @@ void fakes_reset(void) {
     for (int i = 0; i < 2; i++) { fake_as5600[i].connected = fake_as5600[i].magnet = true; }
     memset(&fake_lsm6dso, 0, sizeof(fake_lsm6dso));
     fake_lsm6dso.connected = true;
+    fake_lsm6dso.id = 0x6c;
     display_log[0] = 0;
     memset(files, 0, sizeof(files));
     fake_disk_space_left = -1;
