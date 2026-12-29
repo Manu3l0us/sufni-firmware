@@ -148,7 +148,8 @@ static void on_gps_wait() {
 #endif
 
 static void show_read_errors(const struct travel_sensor *sensor, const char *message) {
-    if (sensor->available && sensor->read_errors > 0) {
+    // Don't cover up an error message from saving the recording.
+    if (state == IDLE && sensor->available && sensor->read_errors > 0) {
         char count[22];
         snprintf(count, sizeof(count), "%lu bad samples", (unsigned long)sensor->read_errors);
         display_message_with_subtitle(&disp, message, count);
