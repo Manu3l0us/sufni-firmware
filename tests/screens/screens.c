@@ -104,10 +104,10 @@ int main(int argc, char **argv) {
     save("gps-searching");
     display_gps_wait_view(&disp, true, 9, 2.1f);
     save("gps-ready");
-    display_wifi_view(&disp, "waiting for the app");
+    display_wifi_view(&disp, "connected");
     save("wifi");
-    display_wifi_view(&disp, "transferring files");
-    save("wifi-files");
+    display_wifi_view(&disp, "app connected");
+    save("wifi-app");
 
     static const char *const errors[][2] = {{"SD ERR", "error-card"},  {"BUF ERR", "error-card-slow"},
                                             {"FILE ERR", "error-file"}, {"CARD ERR", "error-no-card"},

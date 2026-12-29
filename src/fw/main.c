@@ -260,13 +260,13 @@ static void on_rec_error() { tight_loop_contents(); }
 static const char *tcp_session_status_subtitle(enum network_client_status client_status) {
     switch (client_status) {
         case NETWORK_CLIENT_CONNECTED:
-            return "app connected";
+            return "connected"; // to the network, or a device joined ours. The app comes after that.
         case NETWORK_CLIENT_LIVE:
-            return "live view";
+            return "live preview";
         case NETWORK_CLIENT_MANAGEMENT:
-            return "transferring files";
+            return "app connected";
         default:
-            return "waiting for the app";
+            return "not connected";
     }
 }
 

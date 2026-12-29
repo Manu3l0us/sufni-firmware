@@ -178,7 +178,7 @@ To communicate with the device from a phone or computer - to download recordings
 
    ![server running](pics/screens/server_on.png)
 
-   The subtitle reflects what a connected client is doing: `connected` for an idle client, `live` while a live preview session is active, `mgmt` while it is downloading or pushing files. With no client attached the subtitle is omitted.
+   The line below the title shows the state: `connected` once the device has joined the WiFi (or, with its own access point, once a phone or computer has joined it), `app connected` while the app is connected, for example to transfer files, and `live preview` while it shows live data.
 2. Open the companion app and connect. The device advertises itself on the network, so the app should find it automatically. If you have multiple DAQs nearby, each one shows a unique board ID so you can pick the right one.
 3. From the app you can:
    - **List, download, and manage recordings.** Once the app has downloaded and verified a recording, it can mark it as uploaded; the device then moves that file into an `uploaded/` folder on the SD card. You can also trash recordings, which moves them to a `trash/` folder.
