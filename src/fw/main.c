@@ -147,11 +147,23 @@ static void on_gps_wait() {
 }
 #endif
 
+static void show_read_errors(const struct travel_sensor *sensor, const char *message) {
+    if (sensor->available && sensor->read_errors > 0) {
+        char count[22];
+        snprintf(count, sizeof(count), "%lu bad samples", (unsigned long)sensor->read_errors);
+        display_message_with_subtitle(&disp, message, count);
+        sleep_ms(3000);
+    }
+}
+
 static void on_rec_stop() {
     LOG("REC", "Stopping recording\n");
     state = IDLE;
     display_message(&disp, "IDLE");
     recording_stop();
+
+    show_read_errors(&fork_sensor, "FORK ERR");
+    show_read_errors(&shock_sensor, "SHOCK ERR");
 }
 
 static void on_idle() {

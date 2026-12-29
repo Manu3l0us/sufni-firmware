@@ -28,6 +28,8 @@ static bool linear_sensor_start(struct travel_sensor *sensor, uint16_t baseline,
     sensor->baseline = baseline;
     sensor->inverted = inverted;
     sensor->available = true;
+    sensor->last_value = 0xffff;
+    sensor->read_errors = 0;
     return true;
 }
 

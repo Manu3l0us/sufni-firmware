@@ -144,9 +144,17 @@ uint i2c_init(i2c_inst_t *i2c, uint baudrate) {
     return baudrate;
 }
 
+static void check_not_stuck(const struct fake_as5600 *dev) {
+    if (dev->stuck) {
+        fprintf(stderr, "a blocking I2C call would freeze the device\n");
+        abort();
+    }
+}
+
 int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop) {
     struct fake_as5600 *dev = &fake_as5600[i2c->index];
     (void)nostop;
+    check_not_stuck(dev);
     if (i2c == i2c0 && addr == 0x6b && len > 0) {
         return lsm6dso_transfer(src, NULL, len);
     }
@@ -161,6 +169,7 @@ int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t
 int i2c_read_blocking(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop) {
     struct fake_as5600 *dev = &fake_as5600[i2c->index];
     (void)nostop;
+    check_not_stuck(dev);
     if (i2c == i2c0 && addr == 0x6b) {
         return lsm6dso_transfer(NULL, dst, len);
     }
@@ -174,17 +183,25 @@ int i2c_read_blocking(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, b
 int i2c_write_timeout_bounded_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop,
                                  uint timeout_us) {
     (void)timeout_us;
+    if (fake_as5600[i2c->index].stuck) {
+        return PICO_ERROR_TIMEOUT;
+    }
     return i2c_write_blocking(i2c, addr, src, len, nostop);
 }
 
 int i2c_read_timeout_bounded_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop,
                                 uint timeout_us) {
     (void)timeout_us;
+    if (fake_as5600[i2c->index].stuck) {
+        return PICO_ERROR_TIMEOUT;
+    }
     return i2c_read_blocking(i2c, addr, dst, len, nostop);
 }
 
 bool i2c_recover_bus(i2c_inst_t *i2c, uint sda_gpio, uint scl_gpio, uint baudrate, uint pulse_count, uint delay_us) {
     (void)sda_gpio, (void)scl_gpio, (void)baudrate, (void)pulse_count, (void)delay_us;
+    fake_as5600[i2c->index].recoveries++;
+    fake_as5600[i2c->index].stuck = false;
     return fake_as5600[i2c->index].connected;
 }
 

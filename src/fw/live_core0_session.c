@@ -204,11 +204,11 @@ static bool live_travel_cb(repeating_timer_t *timer) {
 
     slot->payload[slot->header.sample_count].fork_angle =
         (live_runtime.accepted_sensor_mask & LIVE_SENSOR_INSTANCE_MASK_FORK_TRAVEL) != 0u
-            ? fork_sensor.measure(&fork_sensor)
+            ? travel_sensor_sample(&fork_sensor)
             : 0u;
     slot->payload[slot->header.sample_count].shock_angle =
         (live_runtime.accepted_sensor_mask & LIVE_SENSOR_INSTANCE_MASK_SHOCK_TRAVEL) != 0u
-            ? shock_sensor.measure(&shock_sensor)
+            ? travel_sensor_sample(&shock_sensor)
             : 0u;
     slot->header.sample_count++;
     slot->header.payload_bytes = slot->header.sample_count * sizeof(struct travel_record);
