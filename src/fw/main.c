@@ -86,9 +86,8 @@ static void on_rec_start() {
 
     // The card may have been taken out and put back since the last recording failed.
     if (storage_card_failed() && !storage_restart_card()) {
-        display_message(&disp, "CARD ERR");
-        sleep_ms(1000);
-        state = IDLE;
+        display_message_with_subtitle(&disp, "CARD ERR", "press a button");
+        state = REC_ERROR;
         return;
     }
 
