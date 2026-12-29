@@ -34,6 +34,17 @@ void imu_sensor_read_raw(struct imu_sensor *imu, int16_t *ax, int16_t *ay, int16
     }
 }
 
+// Rotation can combine several axes into a value beyond int16. A plain cast would flip its sign.
+static int16_t clamp_to_int16(float value) {
+    if (value >= INT16_MAX) {
+        return INT16_MAX;
+    }
+    if (value <= INT16_MIN) {
+        return INT16_MIN;
+    }
+    return (int16_t)value;
+}
+
 void imu_sensor_read(struct imu_sensor *imu, int16_t *ax, int16_t *ay, int16_t *az, int16_t *gx, int16_t *gy,
                      int16_t *gz) {
     // Read raw values
@@ -61,13 +72,13 @@ void imu_sensor_read(struct imu_sensor *imu, int16_t *ax, int16_t *ay, int16_t *
     // Apply rotation matrix: bike = R x sensor
     float (*R)[3] = imu->calibration.rotation.matrix;
 
-    *ax = (int16_t)(R[0][0] * a[0] + R[0][1] * a[1] + R[0][2] * a[2]);
-    *ay = (int16_t)(R[1][0] * a[0] + R[1][1] * a[1] + R[1][2] * a[2]);
-    *az = (int16_t)(R[2][0] * a[0] + R[2][1] * a[1] + R[2][2] * a[2]);
+    *ax = clamp_to_int16(R[0][0] * a[0] + R[0][1] * a[1] + R[0][2] * a[2]);
+    *ay = clamp_to_int16(R[1][0] * a[0] + R[1][1] * a[1] + R[1][2] * a[2]);
+    *az = clamp_to_int16(R[2][0] * a[0] + R[2][1] * a[1] + R[2][2] * a[2]);
 
-    *gx = (int16_t)(R[0][0] * g[0] + R[0][1] * g[1] + R[0][2] * g[2]);
-    *gy = (int16_t)(R[1][0] * g[0] + R[1][1] * g[1] + R[1][2] * g[2]);
-    *gz = (int16_t)(R[2][0] * g[0] + R[2][1] * g[1] + R[2][2] * g[2]);
+    *gx = clamp_to_int16(R[0][0] * g[0] + R[0][1] * g[1] + R[0][2] * g[2]);
+    *gy = clamp_to_int16(R[1][0] * g[0] + R[1][1] * g[1] + R[1][2] * g[2]);
+    *gz = clamp_to_int16(R[2][0] * g[0] + R[2][1] * g[1] + R[2][2] * g[2]);
 }
 
 float imu_sensor_get_temperature_celsius(struct imu_sensor *imu) {
