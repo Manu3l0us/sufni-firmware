@@ -21,7 +21,7 @@ struct calibration_ctx {
     ssd1306_t *disp;
 };
 
-// Check if calibration is needed (file missing or button pressed)
+// Check if calibration is needed (file missing, invalid or button pressed)
 // Returns true if calibration should be performed
 bool calibration_check_needed(struct calibration_ctx *ctx);
 

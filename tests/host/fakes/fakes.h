@@ -30,6 +30,10 @@ extern struct fake_lsm6dso fake_lsm6dso;
 
 // The left button is pressed as soon as the code waits for it. The hook runs at each press (1, 2, ...).
 extern void (*fake_on_press)(int press);
+// Answer the next question on the display with the right button instead of the left one.
+extern bool fake_press_right;
+// Nobody touches the buttons.
+extern bool fake_buttons_idle;
 
 // Was this message shown on the display since the last reset?
 bool fake_display_showed(const char *message);

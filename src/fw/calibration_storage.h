@@ -10,6 +10,9 @@
 #define IMU_FORK_MAGIC  'F'
 #define IMU_REAR_MAGIC  'R'
 
+// Stored as baseline when a travel sensor was not calibrated
+#define TRAVEL_NOT_CALIBRATED 0xffff
+
 // Data structures for calibration storage
 
 struct travel_cal_data {
@@ -34,20 +37,12 @@ struct calibration_data {
     struct imu_cal_data imu_rear;
 };
 
-// Check if CALIBRATION file exists
-bool calibration_file_exists(void);
-
 // Load all calibration data from file
-// Returns true on success, false if file missing or invalid
+// Returns true on success. If the file is missing, cut off or invalid, returns false and leaves data unchanged.
 bool calibration_load(struct calibration_data *data);
 
-// Create file with travel calibration data (overwrites existing)
-// The travel calibration data is mandatory for a valid calibration file
-bool calibration_create_with_travel(const struct travel_cal_data *travel);
-
-// Append IMU calibration data to the end of an existing file
-// Magic identifies which IMU is appended
-// Doesn't validate the file or verify if no data exists for the given magic
-bool calibration_append_imu(char magic, const struct imu_cal_data *imu);
+// Replace the calibration file. IMUs that are not present are left out.
+// On failure the previous file is kept.
+bool calibration_save(const struct calibration_data *data);
 
 #endif // CALIBRATION_STORAGE_H

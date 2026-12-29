@@ -322,12 +322,14 @@ Stored calibration is reapplied both when starting a recording session and when 
 
 ### Calibration flow
 
-Triggered on boot if the `CALIBRATION` file is missing or left button is held:
+Triggered on boot if the `CALIBRATION` file is missing or incomplete, or left button is held:
 
 1. **Travel expanded**: User extends suspension fully. Records AS5600 zero position / ADC baseline.
-2. **Travel compressed**: User compresses suspension fully. Determines rotation direction (inverted flag). Saves travel calibration (creates `CALIBRATION` file).
+2. **Travel compressed**: User compresses suspension fully. Determines rotation direction (inverted flag). A failed sensor can be retried or skipped; a skipped one is stored with baseline `0xFFFF` and not recorded.
 3. **IMU stationary**: Bike level on ground. Averages 100 samples for gyro bias and gravity vector. Records temperature.
-4. **IMU tilted**: Bike tilted front-up (on rear tire). Computes forward direction from gravity shift. Builds rotation matrix. Appends IMU calibration to file.
+4. **IMU tilted**: Bike tilted front-up (on rear tire). Computes forward direction from gravity shift. Builds rotation matrix.
+
+The complete result is then written to `CALIB.TMP` and renamed to `CALIBRATION`, so a failed attempt keeps the previous file.
 
 ### Storage format
 
