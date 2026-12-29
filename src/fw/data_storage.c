@@ -5,6 +5,7 @@
 
 #include "sensor_setup.h"
 #include "sst.h"
+#include "sst_index.h"
 #include "storage_queue.h"
 
 #include "../ntp/ntp.h"
@@ -97,36 +98,13 @@ int setup_storage(void) {
 }
 
 static int open_datafile(void) {
-    uint16_t index = 1;
-    FIL index_fil;
-    FRESULT fr = f_open(&index_fil, "INDEX", FA_OPEN_EXISTING | FA_READ);
-    if (fr == FR_OK || fr == FR_EXIST) {
-        uint br;
-        f_read(&index_fil, &index, 2, &br);
-        if (br == 2) {
-            index = index + 1;
-        }
-    }
-    f_close(&index_fil);
-
-    fr = f_open(&index_fil, "INDEX", FA_OPEN_ALWAYS | FA_WRITE);
-    if (fr == FR_OK) {
-        f_lseek(&index_fil, 0);
-        uint bw;
-        f_write(&index_fil, &index, 2, &bw);
-        f_close(&index_fil);
-    } else {
-        return PICO_ERROR_GENERIC;
-    }
-
+    uint16_t index;
     char filename[10];
-    sprintf(filename, "%05u.SST", index);
-    LOG("STORAGE", "Creating file: %s\n", filename);
-    fr = f_open(&recording, filename, FA_CREATE_NEW | FA_WRITE);
+    FRESULT fr = sst_create_next(&recording, &index);
     if (fr != FR_OK) {
-        LOG("STORAGE", "Failed to open %s: %d\n", filename, fr);
         return storage_backend_status_from_fresult(fr);
     }
+    snprintf(filename, sizeof(filename), "%05u.SST", (unsigned)index);
     recording_open = true;
 
     struct sst_header h = {"SST", 4, 0, rtc_timestamp()};

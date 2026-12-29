@@ -13,6 +13,7 @@ typedef enum {
     FR_NOT_READY = 3,
     FR_NO_FILE = 4,
     FR_NO_PATH = 5,
+    FR_DENIED = 7,
     FR_EXIST = 8,
     FR_INVALID_OBJECT = 9,
 } FRESULT;
@@ -59,4 +60,7 @@ FRESULT f_stat(const char *path, FILINFO *fno);
 FRESULT f_unlink(const char *path);
 FRESULT f_rename(const char *from, const char *to);
 FSIZE_t f_size(FIL *fp);
+FRESULT f_opendir(DIR *dp, const char *path);
+FRESULT f_readdir(DIR *dp, FILINFO *fno);
+FRESULT f_closedir(DIR *dp);
 char *f_gets(char *buff, int len, FIL *fp);
