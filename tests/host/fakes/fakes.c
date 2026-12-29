@@ -412,8 +412,6 @@ int ff_rename(const char *from, const char *to, int overwrite) {
     return f_rename(from, to) == FR_OK ? 0 : -1;
 }
 
-int f_eof(FIL *fp) { return fp->pos >= files[fp->file].size; }
-
 char *f_gets(char *buff, int len, FIL *fp) {
     int n = 0;
     UINT br;
@@ -445,3 +443,5 @@ void fakes_reset(void) {
     memset(files, 0, sizeof(files));
     fake_disk_space_left = -1;
 }
+
+int f_eof(FIL *fp) { return fp->pos >= files[fp->file].size; }
