@@ -371,7 +371,6 @@ FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
 }
 
 FRESULT f_sync(FIL *fp) { return fp->magic == FIL_MAGIC ? FR_OK : FR_INVALID_OBJECT; }
-int f_eof(FIL *fp) { return fp->pos >= files[fp->file].size; }
 FSIZE_t f_size(FIL *fp) { return files[fp->file].size; }
 
 FRESULT f_stat(const char *path, FILINFO *fno) {
@@ -412,6 +411,8 @@ int ff_rename(const char *from, const char *to, int overwrite) {
     }
     return f_rename(from, to) == FR_OK ? 0 : -1;
 }
+
+int f_eof(FIL *fp) { return fp->pos >= files[fp->file].size; }
 
 char *f_gets(char *buff, int len, FIL *fp) {
     int n = 0;
