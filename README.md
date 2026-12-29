@@ -141,6 +141,14 @@ In general, only a single client can connect to the device.
 
 In STA mode both `STA_SSID` and `STA_PSK` must be non-empty; in AP mode `AP_SSID` must be non-empty and `AP_PSK` at least 8 characters. If validation fails the `CONFIG` file is rejected and built-in defaults are used. See [ARCHITECTURE.md](ARCHITECTURE.md) for field sizes and additional rules.
 
+## Tests
+
+`make -C tests/host` runs the travel, IMU, config and calibration code on a PC with fake hardware. It needs only `make`, GCC 12 or newer and the `external/pico-as5600` submodule.
+
+Tests marked `KNOWN_ISSUE(n, ...)` describe the correct behaviour for a bug that is still open as issue `n`. When a fix makes one pass, the run fails until you change it to `RUN(...)`, so the test then guards the fix.
+
+GitHub runs these tests and builds three hardware setups for every pull request. Timing, wiring, SD card and WiFi behaviour still need testing on a device.
+
 ## Test utilities
 
 - `tools/inspect_sst_data.py`: Parses an SST file and prints chunk summary (types, counts, record counts, sample rates).
