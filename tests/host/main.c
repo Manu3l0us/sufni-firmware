@@ -30,6 +30,7 @@ void run_test(const char *name, void (*fn)(void), int known_issue) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     travel_tests();
+    sst_index_tests();
     imu_tests();
     config_tests();
     recording_tests();
