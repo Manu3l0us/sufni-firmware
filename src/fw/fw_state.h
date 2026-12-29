@@ -16,9 +16,10 @@ enum state {
     REC_STOP,
     SERVE_TCP,
     MSC,
+    REC_ERROR, // an error is on the display; any button returns to IDLE
 };
 
-#define STATES_COUNT 9
+#define STATES_COUNT 10
 
 extern volatile enum state state;
 extern volatile bool marker_pending;

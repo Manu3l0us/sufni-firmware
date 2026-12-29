@@ -49,8 +49,9 @@ static struct travel_record *active_travel_buffer = NULL;
 static uint16_t travel_count = 0;
 static repeating_timer_t travel_timer;
 static volatile bool travel_timer_running = false;
-static ssd1306_t *recording_disp = NULL;
-static volatile bool recording_backend_failed = false;
+static ssd1306_t *recording_disp = NULL; // NULL while no recording is open
+// Set by the sampling timers when all buffers are full. The main loop then ends the recording.
+static volatile bool recording_starved = false;
 static uint32_t travel_starvation_count = 0;
 
 #if HAS_GPS
@@ -83,75 +84,20 @@ static uint32_t imu_starvation_count = 0;
 static uint32_t temperature_starvation_count = 0;
 #endif
 
-static void recording_reclaim_returned_buffers(void);
 static bool recording_wait_for_backend_event(enum core1_dispatch_event expected_event, int32_t *backend_status);
 
 static bool recording_has_travel_source(void) { return fork_sensor.available || shock_sensor.available; }
 
-static void recording_error(ssd1306_t *disp, const char *message) {
-    display_message(disp, message);
-    while (true) { tight_loop_contents(); }
-}
-
-static void recording_handle_storage_failure(int32_t backend_status) {
-    if (recording_backend_failed) {
-        return;
-    }
-
-    recording_accepting_samples = false;
-    recording_backend_failed = true;
+static void recording_log_backend_status(const char *what, int32_t backend_status) {
     if (storage_backend_status_is_fresult(backend_status)) {
-        LOG("REC", "Storage backend failed: FatFS %ld\n", (long)storage_backend_status_to_fresult(backend_status));
+        LOG("REC", "%s: FatFS %ld\n", what, (long)storage_backend_status_to_fresult(backend_status));
     } else {
-        LOG("REC", "Storage backend failed: %ld\n", (long)backend_status);
-    }
-
-#if HAS_GPS
-    if (gps.available && !skip_gps_recording) {
-        gps_sensor_power_off(&gps);
-        LOG("REC", "GPS powered off\n");
-    }
-#endif
-
-    state = IDLE;
-    if (recording_disp != NULL) {
-        display_message(recording_disp, "FILE ERR");
+        LOG("REC", "%s: %ld\n", what, (long)backend_status);
     }
 }
 
-static void recording_increment_starvation_count(const char *source) {
-    switch (source != NULL ? source[0] : '\0') {
-        case 'T':
-            travel_starvation_count++;
-            break;
-#if HAS_GPS
-        case 'G':
-            gps_starvation_count++;
-            break;
-#endif
-#if HAS_IMU
-        case 'I':
-            imu_starvation_count++;
-            break;
-        case 'P':
-            temperature_starvation_count++;
-            break;
-#endif
-        default:
-            break;
-    }
-}
-
-static void recording_abort_buffer_starvation(const char *source) {
-    int32_t backend_status = 0;
-
-    if (recording_backend_failed) {
-        return;
-    }
-
+static void recording_stop_timers(void) {
     recording_accepting_samples = false;
-    recording_backend_failed = true;
-    recording_increment_starvation_count(source);
 
     if (travel_timer_running) {
         cancel_repeating_timer(&travel_timer);
@@ -177,43 +123,55 @@ static void recording_abort_buffer_starvation(const char *source) {
         imu_timer_running = false;
     }
 #endif
+}
 
-    LOG("REC", "Buffer starvation: %s\n", source != NULL ? source : "?");
-    storage_control_publish(STORAGE_CONTROL_ABORT, STORAGE_BACKEND_STATUS_BUFFER_STARVED);
-    if (!recording_wait_for_backend_event(CORE1_DISPATCH_EVENT_BACKEND_ERROR, &backend_status)) {
-        LOG("REC", "Storage abort did not return expected backend error event\n");
-    } else {
-        LOG("REC", "Storage abort completed: %ld\n", (long)backend_status);
-    }
+// Shows the error until a button is pressed. Core 1 must already be done with the recording.
+static void recording_fail(ssd1306_t *disp, const char *message) {
+    recording_stop_timers();
+    recording_disp = NULL;
+    display_message_with_subtitle(disp, message, "press a button");
+    state = REC_ERROR;
+}
 
-    state = IDLE;
-    if (recording_disp != NULL) {
-        display_message(recording_disp, "BUF ERR");
+// Makes core 1 close the file, then shows the error.
+static void recording_abort(ssd1306_t *disp, const char *message, int32_t reason) {
+    int32_t backend_status = 0;
+
+    recording_stop_timers();
+    storage_control_publish(STORAGE_CONTROL_ABORT, reason);
+    recording_wait_for_backend_event(CORE1_DISPATCH_EVENT_BACKEND_ERROR, &backend_status);
+    recording_log_backend_status("Recording aborted", backend_status);
+    recording_fail(disp, message);
+}
+
+static void recording_increment_starvation_count(const char *source) {
+    switch (source != NULL ? source[0] : '\0') {
+        case 'T':
+            travel_starvation_count++;
+            break;
+#if HAS_GPS
+        case 'G':
+            gps_starvation_count++;
+            break;
+#endif
+#if HAS_IMU
+        case 'I':
+            imu_starvation_count++;
+            break;
+        case 'P':
+            temperature_starvation_count++;
+            break;
+#endif
+        default:
+            break;
     }
 }
 
-static void recording_abort_stop_buffer_starvation(const char *source) {
-    int32_t backend_status = 0;
-
-    if (recording_backend_failed) {
-        return;
-    }
-
-    recording_backend_failed = true;
+// Runs in timer interrupts, so it must not wait for core 1 or draw on the display.
+static void recording_report_buffer_starvation(const char *source) {
+    recording_accepting_samples = false;
     recording_increment_starvation_count(source);
-    LOG("REC", "Final buffer submit failed: %s\n", source != NULL ? source : "?");
-    storage_control_publish(STORAGE_CONTROL_ABORT, STORAGE_BACKEND_STATUS_BUFFER_STARVED);
-
-    if (!recording_wait_for_backend_event(CORE1_DISPATCH_EVENT_BACKEND_ERROR, &backend_status)) {
-        LOG("REC", "Storage abort did not return expected backend error event\n");
-    } else {
-        LOG("REC", "Storage abort completed: %ld\n", (long)backend_status);
-    }
-
-    state = IDLE;
-    if (recording_disp != NULL) {
-        display_message(recording_disp, "BUF ERR");
-    }
+    recording_starved = true;
 }
 
 static void storage_push_command(enum storage_session_command command) {
@@ -224,21 +182,11 @@ static bool storage_expect_event(enum storage_session_event expected_event) {
     uint32_t event_word = multicore_fifo_pop_blocking();
 
     if (core1_fifo_is_family(event_word, CORE1_FIFO_FAMILY_STORAGE_EVENT)) {
-        if (CORE1_FIFO_ID(event_word) == (uint32_t)expected_event) {
-            return true;
-        }
-
-        recording_handle_storage_failure(PICO_ERROR_GENERIC);
-        return false;
+        return CORE1_FIFO_ID(event_word) == (uint32_t)expected_event;
     }
-
     if (core1_fifo_is_family(event_word, CORE1_FIFO_FAMILY_DISPATCH_EVENT)) {
-        int32_t backend_status = (int32_t)multicore_fifo_pop_blocking();
-        recording_handle_storage_failure(backend_status);
-        return false;
+        recording_log_backend_status("Storage backend failed", (int32_t)multicore_fifo_pop_blocking());
     }
-
-    recording_handle_storage_failure(PICO_ERROR_GENERIC);
     return false;
 }
 
@@ -307,7 +255,7 @@ static bool recording_wait_for_backend_event(enum core1_dispatch_event expected_
 
 static bool recording_submit_buffer(enum storage_buffer_kind kind, uint8_t chunk_type, void *buffer,
                                     uint16_t record_count, uint16_t record_size) {
-    if (recording_backend_failed || record_count == 0) {
+    if (record_count == 0) {
         return true;
     }
 
@@ -579,7 +527,7 @@ void recording_on_gps_fix(const struct gps_telemetry *telemetry) {
         if (!recording_detach_gps_buffer(&buffer_to_submit, &submit_count) ||
             !recording_submit_buffer(STORAGE_BUFFER_GPS, CHUNK_TYPE_GPS, buffer_to_submit, submit_count,
                                      sizeof(*buffer_to_submit))) {
-            recording_abort_buffer_starvation("GPS");
+            recording_report_buffer_starvation("GPS");
             return;
         }
     }
@@ -601,7 +549,7 @@ void recording_on_gps_fix(const struct gps_telemetry *telemetry) {
     critical_section_enter_blocking(&recording_buffer_lock);
     if (gps_active_buffer == NULL || gps_count >= GPS_BUFFER_SIZE) {
         critical_section_exit(&recording_buffer_lock);
-        recording_abort_buffer_starvation("GPS");
+        recording_report_buffer_starvation("GPS");
         return;
     }
     gps_active_buffer[gps_count++] = record;
@@ -622,7 +570,8 @@ static bool gps_timer_cb(repeating_timer_t *rt) {
 
 void recording_start_gps_timer(ssd1306_t *disp) {
     if (!add_repeating_timer_us(GPS_RX_DRAIN_INTERVAL_US, gps_timer_cb, NULL, &gps_timer)) {
-        recording_error(disp, "GPS TMR ERR");
+        recording_fail(disp, "TMR ERR");
+        return;
     }
     gps_timer_running = true;
 }
@@ -680,7 +629,7 @@ static bool recording_capture_temperature(void) {
     recording_reclaim_returned_buffers();
     buffer = recording_take_free_temperature_buffer();
     if (buffer == NULL) {
-        recording_abort_buffer_starvation("P-TEMP");
+        recording_report_buffer_starvation("P-TEMP");
         return false;
     }
 
@@ -692,7 +641,7 @@ static bool recording_capture_temperature(void) {
         return true;
     }
     if (!recording_submit_buffer(STORAGE_BUFFER_TEMPERATURE, CHUNK_TYPE_TEMPERATURE, buffer, count, sizeof(*buffer))) {
-        recording_abort_buffer_starvation("P-TEMP");
+        recording_report_buffer_starvation("P-TEMP");
         return false;
     }
     return true;
@@ -745,7 +694,7 @@ static bool imu_cb(repeating_timer_t *rt) {
         if (!recording_detach_imu_buffer(&buffer_to_submit, &submit_count) ||
             !recording_submit_buffer(STORAGE_BUFFER_IMU, CHUNK_TYPE_IMU, buffer_to_submit, submit_count,
                                      sizeof(*buffer_to_submit))) {
-            recording_abort_buffer_starvation("IMU");
+            recording_report_buffer_starvation("IMU");
             return false;
         }
     }
@@ -767,7 +716,7 @@ static bool imu_cb(repeating_timer_t *rt) {
     critical_section_enter_blocking(&recording_buffer_lock);
     if (active_imu_buffer == NULL || imu_count + sample_count > IMU_BUFFER_SIZE) {
         critical_section_exit(&recording_buffer_lock);
-        recording_abort_buffer_starvation("IMU");
+        recording_report_buffer_starvation("IMU");
         return false;
     }
     for (uint8_t i = 0; i < sample_count; i++) { active_imu_buffer[imu_count++] = detached_buffer_records[i]; }
@@ -801,7 +750,7 @@ static bool travel_cb(repeating_timer_t *rt) {
         if (!recording_detach_travel_buffer(&buffer_to_submit, &submit_count) ||
             !recording_submit_buffer(STORAGE_BUFFER_TRAVEL, CHUNK_TYPE_TRAVEL, buffer_to_submit, submit_count,
                                      sizeof(*buffer_to_submit))) {
-            recording_abort_buffer_starvation("TRAVEL");
+            recording_report_buffer_starvation("TRAVEL");
             return false;
         }
     }
@@ -812,7 +761,7 @@ static bool travel_cb(repeating_timer_t *rt) {
     critical_section_enter_blocking(&recording_buffer_lock);
     if (active_travel_buffer == NULL || travel_count >= BUFFER_SIZE) {
         critical_section_exit(&recording_buffer_lock);
-        recording_abort_buffer_starvation("TRAVEL");
+        recording_report_buffer_starvation("TRAVEL");
         return false;
     }
     active_travel_buffer[travel_count].fork_angle = fork_angle;
@@ -836,23 +785,23 @@ static bool travel_cb(repeating_timer_t *rt) {
                                              &marker_imu_buffer, &marker_imu_count
 #endif
                                              )) {
-            recording_abort_buffer_starvation("TRAVEL");
+            recording_report_buffer_starvation("TRAVEL");
             return false;
         }
         if (!recording_submit_buffer(STORAGE_BUFFER_TRAVEL, CHUNK_TYPE_TRAVEL, marker_travel_buffer,
                                      marker_travel_count, sizeof(*marker_travel_buffer))) {
-            recording_abort_buffer_starvation("TRAVEL");
+            recording_report_buffer_starvation("TRAVEL");
             return false;
         }
 #if HAS_IMU
         if (!recording_submit_buffer(STORAGE_BUFFER_IMU, CHUNK_TYPE_IMU, marker_imu_buffer, marker_imu_count,
                                      sizeof(*marker_imu_buffer))) {
-            recording_abort_buffer_starvation("IMU");
+            recording_report_buffer_starvation("IMU");
             return false;
         }
 #endif
         if (!recording_submit_marker()) {
-            recording_abort_buffer_starvation("TRAVEL");
+            recording_report_buffer_starvation("TRAVEL");
             return false;
         }
         marker_pending = false;
@@ -914,32 +863,33 @@ void recording_start(ssd1306_t *disp) {
     bool travel_active;
 
     recording_accepting_samples = false;
-    recording_backend_failed = false;
+    recording_starved = false;
     recording_disp = disp;
     sprintf(msg, "REC:%s|%s", fork_sensor.available ? "F" : ".", shock_sensor.available ? "S" : ".");
     display_message(disp, msg);
 
     if (!core1_request_mode(CORE1_MODE_STORAGE)) {
-        recording_error(disp, "STO BUSY");
+        recording_fail(disp, "STO BUSY");
+        return;
     }
 
     if (!core1_wait_for_event(CORE1_DISPATCH_EVENT_STORAGE_READY, &backend_status)) {
-        recording_error(disp, "STO IPC ERR");
+        recording_fail(disp, "STO ERR");
+        return;
     }
 
     storage_push_command(STORAGE_CMD_OPEN);
     if (!storage_expect_event(STORAGE_EVENT_OPEN_RESULT)) {
-        recording_disp = NULL;
+        recording_fail(disp, "FILE ERR");
         return;
     }
     int index = (int)multicore_fifo_pop_blocking();
     if (index < 0) {
-        if (storage_backend_status_is_fresult(index)) {
-            LOG("REC", "Failed to open data file: FatFS %ld\n", (long)storage_backend_status_to_fresult(index));
-        } else {
-            LOG("REC", "Failed to open data file: %d\n", index);
-        }
-        recording_error(disp, "FILE ERR");
+        recording_log_backend_status("Failed to open data file", index);
+        // Core 1 also reports that its session ended.
+        recording_wait_for_backend_event(CORE1_DISPATCH_EVENT_BACKEND_ERROR, &backend_status);
+        recording_fail(disp, "FILE ERR");
+        return;
     }
 
     LOG("REC", "Recording to file index %d\n", index);
@@ -953,7 +903,8 @@ void recording_start(ssd1306_t *disp) {
     travel_active = recording_has_travel_source();
     if (travel_active &&
         !add_repeating_timer_us(-1000000 / config.travel_sample_rate, travel_cb, NULL, &travel_timer)) {
-        recording_error(disp, "TEL TMR ERR");
+        recording_abort(disp, "TMR ERR", PICO_ERROR_GENERIC);
+        return;
     }
     if (!travel_active) {
         LOG("REC", "No travel sensors available; travel sampling disabled\n");
@@ -963,13 +914,15 @@ void recording_start(ssd1306_t *disp) {
 #if HAS_IMU
     bool imu_active = imu_frame.available || imu_fork.available || imu_rear.available;
     if (imu_active && !add_repeating_timer_us(-1000000 / config.imu_sample_rate, imu_cb, NULL, &imu_timer)) {
-        recording_error(disp, "IMU TMR ERR");
+        recording_abort(disp, "TMR ERR", PICO_ERROR_GENERIC);
+        return;
     }
     imu_timer_running = imu_active;
     if (temperature_active &&
         !add_repeating_timer_us(-((int64_t)config.temperature_period_seconds * MICROSECONDS_PER_SECOND),
                                 temperature_timer_cb, NULL, &temperature_timer)) {
-        recording_error(disp, "TEMP TMR ERR");
+        recording_abort(disp, "TMR ERR", PICO_ERROR_GENERIC);
+        return;
     }
     temperature_timer_running = temperature_active;
 #endif
@@ -977,15 +930,35 @@ void recording_start(ssd1306_t *disp) {
 #if HAS_GPS
     if (gps.available && !skip_gps_recording &&
         !add_repeating_timer_us(GPS_RX_DRAIN_INTERVAL_US, gps_timer_cb, NULL, &gps_timer)) {
-        recording_error(disp, "GPS TMR ERR");
+        recording_abort(disp, "TMR ERR", PICO_ERROR_GENERIC);
+        return;
     }
     gps_timer_running = gps.available && !skip_gps_recording;
 #endif
 }
 
+void recording_service(void) {
+    int32_t backend_status = 0;
+
+    if (recording_disp == NULL) {
+        return;
+    }
+    if (recording_starved) {
+        recording_abort(recording_disp, "BUF ERR", STORAGE_BACKEND_STATUS_BUFFER_STARVED);
+        return;
+    }
+
+    // While recording, core 1 only sends an event if writing to the card failed. It has closed the file by then.
+    if (multicore_fifo_rvalid()) {
+        core1_wait_for_event(CORE1_DISPATCH_EVENT_BACKEND_ERROR, &backend_status);
+        recording_log_backend_status("Storage backend failed", backend_status);
+        recording_fail(recording_disp, "SD ERR");
+    }
+}
+
 void recording_stop(void) {
     int32_t backend_status = 0;
-    bool travel_active = travel_timer_running || recording_has_travel_source();
+    bool travel_active = recording_has_travel_source();
     struct travel_record *final_travel_buffer = NULL;
     uint16_t final_travel_count = 0;
 #if HAS_GPS
@@ -995,43 +968,18 @@ void recording_stop(void) {
 #if HAS_IMU
     struct imu_record *final_imu_buffer = NULL;
     uint16_t final_imu_count = 0;
-#endif
-
-    recording_accepting_samples = false;
-
-#if HAS_IMU
-    if (temperature_timer_running) {
-        cancel_repeating_timer(&temperature_timer);
-        temperature_timer_running = false;
-    }
-#endif
-
-    if (travel_timer_running) {
-        cancel_repeating_timer(&travel_timer);
-        travel_timer_running = false;
-    }
-
-#if HAS_GPS
-    if (gps_timer_running) {
-        cancel_repeating_timer(&gps_timer);
-        gps_timer_running = false;
-    }
-    if (gps.available && !skip_gps_recording) {
-        gps_sensor_power_off(&gps);
-        LOG("REC", "GPS powered off\n");
-    }
-#endif
-
-#if HAS_IMU
     bool imu_active = imu_frame.available || imu_fork.available || imu_rear.available;
-    if (imu_active) {
-        cancel_repeating_timer(&imu_timer);
-        imu_timer_running = false;
-    }
 #endif
 
-    if (recording_backend_failed) {
-        recording_disp = NULL;
+    // It may already have ended with an error. Core 1 wouldn't answer then.
+    if (recording_disp == NULL) {
+        return;
+    }
+
+    recording_stop_timers();
+
+    if (recording_starved) {
+        recording_abort(recording_disp, "BUF ERR", STORAGE_BACKEND_STATUS_BUFFER_STARVED);
         return;
     }
 
@@ -1040,8 +988,8 @@ void recording_stop(void) {
     if (travel_active && (!recording_detach_final_travel_buffer(&final_travel_buffer, &final_travel_count) ||
                           !recording_submit_buffer(STORAGE_BUFFER_TRAVEL, CHUNK_TYPE_TRAVEL, final_travel_buffer,
                                                    final_travel_count, sizeof(*final_travel_buffer)))) {
-        recording_abort_stop_buffer_starvation("TRAVEL");
-        recording_disp = NULL;
+        recording_increment_starvation_count("TRAVEL");
+        recording_abort(recording_disp, "BUF ERR", STORAGE_BACKEND_STATUS_BUFFER_STARVED);
         return;
     }
 
@@ -1049,8 +997,8 @@ void recording_stop(void) {
     if (!recording_detach_final_gps_buffer(&final_gps_buffer, &final_gps_count) ||
         !recording_submit_buffer(STORAGE_BUFFER_GPS, CHUNK_TYPE_GPS, final_gps_buffer, final_gps_count,
                                  sizeof(*final_gps_buffer))) {
-        recording_abort_stop_buffer_starvation("GPS");
-        recording_disp = NULL;
+        recording_increment_starvation_count("GPS");
+        recording_abort(recording_disp, "BUF ERR", STORAGE_BACKEND_STATUS_BUFFER_STARVED);
         return;
     }
 #endif
@@ -1059,8 +1007,8 @@ void recording_stop(void) {
     if (imu_active && (!recording_detach_final_imu_buffer(&final_imu_buffer, &final_imu_count) ||
                        !recording_submit_buffer(STORAGE_BUFFER_IMU, CHUNK_TYPE_IMU, final_imu_buffer, final_imu_count,
                                                 sizeof(*final_imu_buffer)))) {
-        recording_abort_stop_buffer_starvation("IMU");
-        recording_disp = NULL;
+        recording_increment_starvation_count("IMU");
+        recording_abort(recording_disp, "BUF ERR", STORAGE_BACKEND_STATUS_BUFFER_STARVED);
         return;
     }
 #endif
@@ -1069,7 +1017,10 @@ void recording_stop(void) {
 
     if (!recording_wait_for_backend_event(CORE1_DISPATCH_EVENT_BACKEND_COMPLETE, &backend_status) ||
         backend_status < 0) {
-        recording_error(recording_disp, "FILE ERR");
+        // The card failed just before or while saving the last samples.
+        recording_log_backend_status("Failed to finish recording", backend_status);
+        recording_fail(recording_disp, "SD ERR");
+        return;
     }
 
     LOG("REC", "queue submit_hw=%u return_hw=%u starve T/G/I/P=%lu/%lu/%lu/%lu\n",

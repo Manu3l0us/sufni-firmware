@@ -84,6 +84,14 @@ static void on_rec_start() {
 #endif
     recording_reset_buffers();
 
+    // The card may have been taken out and put back since the last recording failed.
+    if (storage_card_failed() && !storage_restart_card()) {
+        display_message(&disp, "CARD ERR");
+        sleep_ms(1000);
+        state = IDLE;
+        return;
+    }
+
     display_message(&disp, "INIT SENS");
     if (!calibration_apply_to_sensors(&cal_ctx)) {
         LOG("REC", "No sensors available\n");
@@ -242,8 +250,13 @@ static void on_msc() {
 // GPS_WAIT is unreachable when GPS support is compiled out, but its enum slot still exists in the handler table.
 static void on_disabled_gps() { tight_loop_contents(); }
 
-// RECORD work runs from acquisition timers after recording_start, so the main loop only idles here.
-static void on_rec() { tight_loop_contents(); }
+// Samples are taken by timers after recording_start, so the main loop only watches for errors.
+static void on_rec() {
+    recording_service();
+    tight_loop_contents();
+}
+
+static void on_rec_error() { tight_loop_contents(); }
 
 static const char *tcp_session_status_subtitle(enum network_client_status client_status) {
     switch (client_status) {
@@ -350,6 +363,7 @@ static void (*state_handlers[STATES_COUNT])() = {
     on_rec_stop,  /* REC_STOP */
     on_serve_tcp, /* SERVE_TCP */
     on_msc,       /* MSC */
+    on_rec_error, /* REC_ERROR */
 };
 
 // ----------------------------------------------------------------------------
@@ -362,6 +376,9 @@ static void on_left_press(void *user_data) {
             break;
         case RECORD:
             state = REC_STOP;
+            break;
+        case REC_ERROR:
+            state = IDLE;
             break;
 #if HAS_GPS
         case GPS_WAIT:
@@ -388,6 +405,9 @@ static void on_right_press(void *user_data) {
             break;
         case SERVE_TCP:
             tcp_session_stop_requested = true;
+            break;
+        case REC_ERROR:
+            state = IDLE;
             break;
         default:
             break;

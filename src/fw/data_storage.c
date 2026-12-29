@@ -12,6 +12,8 @@
 #include "../util/log.h"
 
 #include "ff.h"
+#include "hw_config.h"
+#include "sd_card.h"
 #include "pico/multicore.h"
 #include "pico/platform.h"
 #include "pico/time.h"
@@ -26,6 +28,8 @@ static bool recording_open = false;
 static uint32_t unsynced_bytes = 0;
 static uint64_t max_chunk_write_us = 0;
 static uint64_t max_sync_us = 0;
+static FATFS fs;
+static volatile bool card_failed = false;
 
 #define STORAGE_SYNC_THRESHOLD_BYTES (64u * 1024u)
 
@@ -39,7 +43,19 @@ static FRESULT write_exact(const void *buf, UINT n) {
     return fr != FR_OK ? fr : (bw == n ? FR_OK : FR_DISK_ERR);
 }
 
+bool storage_card_failed(void) { return card_failed; }
+
+bool storage_restart_card(void) {
+    // The driver doesn't notice that a card was removed and would skip starting it again.
+    sd_get_by_num(0)->state.m_Status |= STA_NOINIT;
+    FRESULT fr = f_mount(&fs, "", 1);
+    LOG("STORAGE", "Restarting the card: %d\n", fr);
+    card_failed = fr != FR_OK;
+    return !card_failed;
+}
+
 static int fail_session(const char *what, FRESULT fr) {
+    card_failed = true;
     if (recording_open) {
         f_close(&recording);
         recording_open = false;
@@ -50,7 +66,6 @@ static int fail_session(const char *what, FRESULT fr) {
 }
 
 int setup_storage(void) {
-    static FATFS fs;
     FRESULT fr = f_mount(&fs, "", 1);
     if (fr != FR_OK) {
         LOG("STORAGE", "Failed to mount filesystem: %d\n", fr);
@@ -242,6 +257,7 @@ static int storage_close_success(void) {
         recording_open = false;
         if (fr != FR_OK) {
             LOG("STORAGE", "Close failed: %d\n", fr);
+            card_failed = true;
             return storage_backend_status_from_fresult(fr);
         }
     }
@@ -259,6 +275,7 @@ static int storage_abort_session(int32_t reason) {
         fr = f_sync(&recording);
         if (fr != FR_OK) {
             LOG("STORAGE", "Abort sync failed: %d\n", fr);
+            card_failed = true;
         } else {
             unsynced_bytes = 0;
         }
@@ -269,6 +286,7 @@ static int storage_abort_session(int32_t reason) {
         recording_open = false;
         if (fr != FR_OK) {
             LOG("STORAGE", "Abort close failed: %d\n", fr);
+            card_failed = true;
         }
     }
 
@@ -319,6 +337,9 @@ int storage_session_run(void) {
     max_sync_us = 0;
 
     index = open_datafile();
+    if (index < 0) {
+        card_failed = true;
+    }
     storage_send_event(STORAGE_EVENT_OPEN_RESULT);
     multicore_fifo_push_blocking((uint32_t)index);
     if (index < 0) {

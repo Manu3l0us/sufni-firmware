@@ -45,3 +45,4 @@ void config_tests(void);
 void calibration_storage_tests(void);
 void calibration_flow_tests(void);
 void sst_format_tests(void);
+void recording_tests(void);

@@ -149,6 +149,15 @@ During recording, **press Right** to drop a marker into the file. Markers are us
 
 Do not unplug power or remove the SD card while recording. Always stop first.
 
+### If a recording fails
+
+The screen shows what happened until you press a button. The device then returns to the idle screen, and you can record again without turning it off.
+
+- `SD ERR`: writing to the card failed. Check that the card is in properly and not full. The last seconds before the error may be missing from the file.
+- `BUF ERR`: the card was too slow and the memory filled up. Try another card.
+- `FILE ERR`: the recording couldn't be created on the card.
+- `CARD ERR`: after an earlier error, the card still doesn't respond.
+
 ## Sleep and wake
 
 To save battery while idle, **press Right** from the idle screen. The display turns off and the device enters deep sleep.
