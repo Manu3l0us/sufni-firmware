@@ -24,13 +24,12 @@ static bool shock_reversed;
 static bool imu_unplugged;
 static int tilt_ax, tilt_az; // reading in the tilt step
 
-static void read_raw(struct imu_sensor *imu, int16_t raw[6]) {
+static bool read_raw(struct imu_sensor *imu, int16_t raw[6]) {
     (void)imu;
     for (int i = 0; i < 6; i++) { raw[i] = 0; }
-    if (!imu_unplugged) {
-        raw[0] = step == 4 ? tilt_ax : 0;
-        raw[2] = step == 4 ? tilt_az : G;
-    }
+    raw[0] = step == 4 ? tilt_ax : 0;
+    raw[2] = step == 4 ? tilt_az : G;
+    return !imu_unplugged;
 }
 static bool imu_present(struct imu_sensor *imu) { return imu->available; }
 

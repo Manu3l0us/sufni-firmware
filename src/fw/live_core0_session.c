@@ -489,6 +489,14 @@ bool live_stream_core0_start(const struct live_start_request *req, struct live_s
     }
 
 #if HAS_IMU
+    if ((resp->selected_sensor_mask & LIVE_SENSOR_MASK_IMU) != 0u) {
+        struct imu_sensor *imus[] = {&imu_frame, &imu_fork, &imu_rear};
+        for (uint8_t i = 0; i < 3; i++) {
+            if ((live_runtime.active_imu_mask & (1u << i)) != 0u) {
+                imu_sensor_start(imus[i], (uint16_t)resp->accepted_imu_hz);
+            }
+        }
+    }
     if ((resp->selected_sensor_mask & LIVE_SENSOR_MASK_IMU) != 0u &&
         !add_repeating_timer_us(-(int64_t)live_runtime.imu_period_us, live_imu_cb, NULL, &live_runtime.imu_timer)) {
         LOG("LIVE", "Start failed: IMU timer failed (period=%u us)\n", (unsigned)live_runtime.imu_period_us);

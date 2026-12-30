@@ -595,7 +595,7 @@ void recording_stop_gps_timer(void) {
 
 #if HAS_IMU
 static bool imu_temperature_supported(const struct imu_sensor *imu) {
-    return imu->temperature_celsius != NULL || (imu->read_temperature != NULL && imu->temp_scale > 0.0f);
+    return imu->read_temperature != NULL && imu->temp_scale > 0.0f;
 }
 
 static bool imu_has_temperature(const struct imu_sensor *imu) {
@@ -604,13 +604,14 @@ static bool imu_has_temperature(const struct imu_sensor *imu) {
 
 static uint16_t append_temperature_record(struct temperature_record *records, uint16_t count, uint8_t location_id,
                                           struct imu_sensor *imu, int64_t timestamp_utc) {
-    if (!imu_has_temperature(imu)) {
+    float celsius;
+    if (!imu_has_temperature(imu) || !imu_sensor_get_temperature_celsius(imu, &celsius)) {
         return count;
     }
 
     records[count].timestamp_utc = timestamp_utc;
     records[count].location_id = location_id;
-    records[count].temperature_celsius = imu_sensor_get_temperature_celsius(imu);
+    records[count].temperature_celsius = celsius;
     return count + 1;
 }
 
@@ -936,6 +937,12 @@ void recording_start(ssd1306_t *disp) {
 
 #if HAS_IMU
     bool temperature_active = recording_has_temperature_source();
+    struct imu_sensor *imus[] = {&imu_frame, &imu_fork, &imu_rear};
+    for (uint8_t i = 0; i < 3; i++) {
+        if (imus[i]->available) {
+            imu_sensor_start(imus[i], config.imu_sample_rate);
+        }
+    }
 #endif
 
     recording_accepting_samples = true;

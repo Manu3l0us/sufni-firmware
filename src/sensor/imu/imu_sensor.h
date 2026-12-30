@@ -70,6 +70,16 @@ struct imu_calibration {
      .rotation = {.matrix = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}},                                                        \
      .cal_temperature = 0}
 
+// Sample rate used until a recording or live session starts
+#define IMU_DEFAULT_SAMPLE_RATE 200
+
+// Setting that the sensor loses when its power is interrupted
+struct imu_setting {
+    uint8_t reg;
+    uint8_t value;
+};
+#define IMU_MAX_SETTINGS 6
+
 // Main IMU Sensor Struct
 struct imu_sensor {
     enum imu_type type;
@@ -92,9 +102,21 @@ struct imu_sensor {
     // Function pointers (set by driver)
     void (*init)(struct imu_sensor *imu);
     bool (*check_availability)(struct imu_sensor *imu);
-    void (*read_raw)(struct imu_sensor *imu, int16_t raw[6]); // ax,ay,az,gx,gy,gz
-    int16_t (*read_temperature)(struct imu_sensor *imu);      // Raw sensor units
-    float (*temperature_celsius)(struct imu_sensor *imu);     // Degrees Celsius
+    bool (*read_raw)(struct imu_sensor *imu, int16_t raw[6]);         // ax,ay,az,gx,gy,gz. False if reading failed
+    bool (*read_temperature)(struct imu_sensor *imu, int16_t *value); // Raw sensor units. False if reading failed
+    // Fills in the settings, with filters that suit the sample rate. Returns their number.
+    uint8_t (*get_settings)(const struct imu_sensor *imu, uint16_t sample_rate, struct imu_setting *settings);
+    bool (*write_setting)(struct imu_sensor *imu, struct imu_setting setting);
+
+    // State of the current session
+    uint16_t sample_rate;
+    struct imu_setting settings[IMU_MAX_SETTINGS];
+    uint8_t settings_count;
+    uint8_t settings_pending;    // settings left to restore after the sensor lost power
+    int16_t last_values[6];      // last good calibrated values
+    uint32_t read_errors;        // failed readings
+    uint16_t temperature_wait;   // samples until the temperature is read again
+    float temperature_diff;      // last good difference to the calibration in degC
 
     // Internal calibration state
     float g_sensor[3];
@@ -105,6 +127,10 @@ struct imu_sensor {
 // Initialize the IMU sensor
 // Returns: true if successful
 bool imu_sensor_init(struct imu_sensor *imu);
+
+// Adapt the sensor's filters to the sample rate and reset the error count.
+// Call before every recording or live session, while no timer reads the sensor.
+void imu_sensor_start(struct imu_sensor *imu, uint16_t sample_rate);
 
 // Check if IMU is available/responding
 bool imu_sensor_available(struct imu_sensor *imu);
@@ -129,17 +155,15 @@ enum imu_tilt_result imu_sensor_calibrate_tilted(struct imu_sensor *imu);
 
 // Read calibrated values (bias subtracted, rotated to bike frame)
 // Temperature compensated, if supported by sensor.
+// A failed reading repeats the last good values and is counted in read_errors.
 // Output: ax, ay, az in raw units, bike frame (X=forward, Y=left, Z=up)
 //         gx, gy, gz in raw units, bike frame
 void imu_sensor_read(struct imu_sensor *imu, int16_t *ax, int16_t *ay, int16_t *az, int16_t *gx, int16_t *gy,
                      int16_t *gz);
 
-// Read raw values (no calibration applied, sensor frame)
-void imu_sensor_read_raw(struct imu_sensor *imu, int16_t *ax, int16_t *ay, int16_t *az, int16_t *gx, int16_t *gy,
-                         int16_t *gz);
-
 // Get temperature in degrees Celsius
-float imu_sensor_get_temperature_celsius(struct imu_sensor *imu);
+// Returns: false if there is no valid reading
+bool imu_sensor_get_temperature_celsius(struct imu_sensor *imu, float *celsius);
 
 // Interpretation state enums
 enum imu_pitch_state {

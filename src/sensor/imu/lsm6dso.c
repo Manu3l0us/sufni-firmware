@@ -8,13 +8,14 @@
 #include "pico/error.h"
 #include "pico/time.h"
 #include <stdio.h>
-#include <string.h>
 
 #define WHO_AM_I   0x0F
 #define CTRL1_XL   0x10
 #define CTRL2_G    0x11
 #define CTRL3_C    0x12
 #define CTRL4_C    0x13
+#define CTRL6_C    0x15
+#define CTRL8_XL   0x17
 #define OUT_TEMP_L 0x20
 #define OUTX_L_G   0x22
 
@@ -47,7 +48,7 @@ static void lsm6dso_maybe_recover_timeout(struct imu_sensor *imu, int rc) {
     lsm6dso_recover_bus(imu);
 }
 
-static void write_register(struct imu_sensor *imu, uint8_t reg, uint8_t data) {
+static bool write_register(struct imu_sensor *imu, uint8_t reg, uint8_t data) {
     if (imu->protocol == IMU_PROTOCOL_SPI) {
         uint8_t buf[2];
         buf[0] = reg & WRITE_MASK;
@@ -61,8 +62,10 @@ static void write_register(struct imu_sensor *imu, uint8_t reg, uint8_t data) {
                                               LSM6DSO_I2C_TIMEOUT_US);
         if (rc < 0) {
             lsm6dso_maybe_recover_timeout(imu, rc);
+            return false;
         }
     }
+    return true;
 }
 
 static uint8_t read_register(struct imu_sensor *imu, uint8_t reg) {
@@ -147,24 +150,76 @@ void lsm6dso_init(struct imu_sensor *imu) {
         return;
     }
 
-    if (imu->protocol == IMU_PROTOCOL_SPI) {
-        write_register(imu, CTRL4_C, 0x04); // Disable I2C
-    } else {
+    if (imu->protocol == IMU_PROTOCOL_I2C) {
         i2c_set_baudrate(imu->comm.i2c.instance, i2c_baudrate(imu));
     }
     LOG("IMU", "Found %s\n", imu->type == IMU_TYPE_LSM6DS3 ? "LSM6DS3" : "LSM6DSO");
-
-    // The registers used here are the same on both chips.
-
-    write_register(imu, CTRL3_C, 0x44);
-    write_register(imu, CTRL1_XL, 0x8C); // 1.66kHz ODR, ±8g
-    write_register(imu, CTRL2_G, 0x88);  // 1.66kHz ODR, 1000dps
+    imu_sensor_start(imu, IMU_DEFAULT_SAMPLE_RATE);
 
     // Set scale factors based on config
     // ±8g (FS_XL=11): 0.244 mg/LSB → 1g = 4096 LSB
     // 1000dps (FS_G=10): 35 mdps/LSB → 1 dps = 28.57 LSB
     imu->accel_lsb_per_g = 4096.0f;
     imu->gyro_lsb_per_dps = 28.57f;
+}
+
+struct filter {
+    uint16_t cutoff_hz;
+    uint8_t bits;
+};
+
+// Returns the widest filter that removes everything a recording at this sample rate can't show, or the narrowest one.
+// The filters must be sorted from wide to narrow.
+static uint8_t select_filter(const struct filter *filters, size_t count, uint16_t sample_rate) {
+    size_t i = 0;
+    while (i < count - 1 && filters[i].cutoff_hz > sample_rate / 2) { i++; }
+    return filters[i].bits;
+}
+#define SELECT_FILTER(filters, sample_rate) select_filter(filters, sizeof(filters) / sizeof(filters[0]), sample_rate)
+
+// Both chips run faster than the sample rate, so that every sample is recent. Vibrations above half the sample rate
+// would show up as slow movements that didn't happen, so the chip has to filter them out.
+uint8_t lsm6dso_get_settings(const struct imu_sensor *imu, uint16_t sample_rate, struct imu_setting *settings) {
+    // CTRL8_XL: LPF2 bandwidth at 1.66 kHz, from ODR/4 to ODR/800
+    static const struct filter dso_accel[] = {{417, 0x00}, {167, 0x20}, {83, 0x40}, {37, 0x60},
+                                              {17, 0x80},  {8, 0xA0},   {4, 0xC0},  {2, 0xE0}};
+    // CTRL6_C: LPF1 bandwidth at 1.66 kHz
+    static const struct filter dso_gyro[] = {{453, 3}, {304, 0}, {221, 1}, {167, 2},
+                                             {100, 4}, {50, 5},  {25, 6},  {13, 7}};
+    // CTRL1_XL: bandwidth of the analog filter
+    static const struct filter ds3_accel[] = {{400, 0}, {200, 1}, {100, 2}, {50, 3}};
+
+    const uint8_t disable_i2c = imu->protocol == IMU_PROTOCOL_SPI ? 0x04 : 0x00;
+    uint8_t count = 0;
+
+    settings[count++] = (struct imu_setting){CTRL3_C, 0x44};
+    if (imu->type == IMU_TYPE_LSM6DS3) {
+        // This chip has no separate gyroscope filter. Its bandwidth is about a third of the output data rate, so use
+        // the slowest rate that is still at least twice the sample rate.
+        uint8_t gyro_rate = 0x80; // 1.66 kHz
+        if (sample_rate <= 104) {
+            gyro_rate = 0x50; // 208 Hz
+        } else if (sample_rate <= 208) {
+            gyro_rate = 0x60; // 416 Hz
+        } else if (sample_rate <= 416) {
+            gyro_rate = 0x70; // 833 Hz
+        }
+        settings[count++] = (struct imu_setting){CTRL4_C, 0x80 | disable_i2c}; // use the accelerometer bandwidth below
+        settings[count++] = (struct imu_setting){CTRL2_G, gyro_rate | 0x08};   // 1000dps
+        settings[count++] =
+            (struct imu_setting){CTRL1_XL, 0x8C | SELECT_FILTER(ds3_accel, sample_rate)}; // 1.66kHz ODR, ±8g
+    } else {
+        settings[count++] = (struct imu_setting){CTRL4_C, 0x02 | disable_i2c}; // use the gyroscope filter below
+        settings[count++] = (struct imu_setting){CTRL6_C, SELECT_FILTER(dso_gyro, sample_rate)};
+        settings[count++] = (struct imu_setting){CTRL8_XL, SELECT_FILTER(dso_accel, sample_rate)};
+        settings[count++] = (struct imu_setting){CTRL2_G, 0x88};  // 1.66kHz ODR, 1000dps
+        settings[count++] = (struct imu_setting){CTRL1_XL, 0x8E}; // 1.66kHz ODR, ±8g, second filter on
+    }
+    return count;
+}
+
+bool lsm6dso_write_setting(struct imu_sensor *imu, struct imu_setting setting) {
+    return write_register(imu, setting.reg, setting.value);
 }
 
 bool lsm6dso_check_availability(struct imu_sensor *imu) {
@@ -184,11 +239,10 @@ bool lsm6dso_check_availability(struct imu_sensor *imu) {
     return false;
 }
 
-void lsm6dso_read_raw(struct imu_sensor *imu, int16_t raw[6]) {
+bool lsm6dso_read_raw(struct imu_sensor *imu, int16_t raw[6]) {
     uint8_t buffer[12] = {0};
     if (!read_registers(imu, OUTX_L_G, buffer, 12)) {
-        memset(raw, 0, sizeof(int16_t) * 6);
-        return;
+        return false;
     }
 
     raw[3] = (int16_t)(buffer[1] << 8 | buffer[0]);   // gx
@@ -197,17 +251,14 @@ void lsm6dso_read_raw(struct imu_sensor *imu, int16_t raw[6]) {
     raw[0] = (int16_t)(buffer[7] << 8 | buffer[6]);   // ax
     raw[1] = (int16_t)(buffer[9] << 8 | buffer[8]);   // ay
     raw[2] = (int16_t)(buffer[11] << 8 | buffer[10]); // az
+    return true;
 }
 
-int16_t lsm6dso_read_temperature(struct imu_sensor *imu) {
-    uint8_t buffer[2] = {0};
+bool lsm6dso_read_temperature(struct imu_sensor *imu, int16_t *value) {
+    uint8_t buffer[2];
     if (!read_registers(imu, OUT_TEMP_L, buffer, 2)) {
-        return 0;
+        return false;
     }
-    return (int16_t)(buffer[1] << 8 | buffer[0]);
-}
-
-float lsm6dso_temperature_celsius(struct imu_sensor *imu) {
-    int16_t raw_temperature = lsm6dso_read_temperature(imu);
-    return imu->temp_offset + (float)raw_temperature / imu->temp_scale;
+    *value = (int16_t)(buffer[1] << 8 | buffer[0]);
+    return true;
 }

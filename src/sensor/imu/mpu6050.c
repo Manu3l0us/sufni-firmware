@@ -7,10 +7,10 @@
 #include "pico/error.h"
 #include "pico/time.h"
 #include <stdio.h>
-#include <string.h>
 
 #define MPU6050_ADDR 0x68
 
+#define REG_CONFIG       0x1A
 #define REG_GYRO_CONFIG  0x1B
 #define REG_ACCEL_CONFIG 0x1C
 #define REG_ACCEL_XOUT_H 0x3B
@@ -37,15 +37,17 @@ static void mpu6050_maybe_recover_timeout(struct imu_sensor *imu, int rc) {
     mpu6050_recover_bus(imu);
 }
 
-static void write_register(struct imu_sensor *imu, uint8_t reg, uint8_t data) {
+static bool write_register(struct imu_sensor *imu, uint8_t reg, uint8_t data) {
     if (imu->protocol == IMU_PROTOCOL_I2C) {
         uint8_t buf[2] = {reg, data};
         int rc = i2c_write_timeout_bounded_us(imu->comm.i2c.instance, imu->comm.i2c.address, buf, 2, false,
                                               MPU6050_I2C_TIMEOUT_US);
         if (rc < 0) {
             mpu6050_maybe_recover_timeout(imu, rc);
+            return false;
         }
     }
+    return true;
 }
 
 static uint8_t read_register(struct imu_sensor *imu, uint8_t reg) {
@@ -116,15 +118,33 @@ void mpu6050_init(struct imu_sensor *imu) {
         return;
     }
 
-    // Configure Scales
-    write_register(imu, REG_ACCEL_CONFIG, 0x10); // ±8g
-    write_register(imu, REG_GYRO_CONFIG, 0x10);  // 1000 dps
+    imu_sensor_start(imu, IMU_DEFAULT_SAMPLE_RATE);
 
     // Set scale factors based on config
     // ±8g: 4096 LSB/g
     // 1000 dps: 32.8 LSB/dps
     imu->accel_lsb_per_g = 4096.0f;
     imu->gyro_lsb_per_dps = 32.8f;
+}
+
+// Vibrations above half the sample rate would show up as slow movements that didn't happen, so the chip has to filter
+// them out.
+uint8_t mpu6050_get_settings(const struct imu_sensor *imu, uint16_t sample_rate, struct imu_setting *settings) {
+    static const uint16_t cutoffs_hz[] = {260, 184, 94, 44, 21, 10, 5}; // for each value of REG_CONFIG
+    uint8_t filter = 0;
+    (void)imu;
+
+    while (filter < 6 && cutoffs_hz[filter] > sample_rate / 2) { filter++; }
+
+    settings[0] = (struct imu_setting){REG_PWR_MGMT_1, 0x01}; // Wake up, use PLL with X axis gyroscope reference
+    settings[1] = (struct imu_setting){REG_CONFIG, filter};
+    settings[2] = (struct imu_setting){REG_ACCEL_CONFIG, 0x10}; // ±8g
+    settings[3] = (struct imu_setting){REG_GYRO_CONFIG, 0x10};  // 1000 dps
+    return 4;
+}
+
+bool mpu6050_write_setting(struct imu_sensor *imu, struct imu_setting setting) {
+    return write_register(imu, setting.reg, setting.value);
 }
 
 bool mpu6050_check_availability(struct imu_sensor *imu) {
@@ -139,11 +159,10 @@ bool mpu6050_check_availability(struct imu_sensor *imu) {
     return false;
 }
 
-void mpu6050_read_raw(struct imu_sensor *imu, int16_t raw[6]) {
+bool mpu6050_read_raw(struct imu_sensor *imu, int16_t raw[6]) {
     uint8_t buffer[14] = {0};
     if (!read_registers(imu, REG_ACCEL_XOUT_H, buffer, 14)) {
-        memset(raw, 0, sizeof(int16_t) * 6);
-        return;
+        return false;
     }
 
     // MPU6050 outputs are Big-Endian
@@ -154,18 +173,14 @@ void mpu6050_read_raw(struct imu_sensor *imu, int16_t raw[6]) {
     raw[3] = (int16_t)(buffer[8] << 8 | buffer[9]);   // gx
     raw[4] = (int16_t)(buffer[10] << 8 | buffer[11]); // gy
     raw[5] = (int16_t)(buffer[12] << 8 | buffer[13]); // gz
+    return true;
 }
 
-int16_t mpu6050_read_temperature(struct imu_sensor *imu) {
-    uint8_t buffer[2] = {0};
+bool mpu6050_read_temperature(struct imu_sensor *imu, int16_t *value) {
+    uint8_t buffer[2];
     if (!read_registers(imu, REG_TEMP_OUT_H, buffer, 2)) {
-        return 0;
+        return false;
     }
-    return (int16_t)(buffer[0] << 8 | buffer[1]);
-}
-
-float mpu6050_temperature_celsius(struct imu_sensor *imu) {
-    int16_t raw_temperature = mpu6050_read_temperature(imu);
-    // Formula from datasheet: T = (raw / 340) + 36.53
-    return (float)raw_temperature / 340.0f + 36.53f;
+    *value = (int16_t)(buffer[0] << 8 | buffer[1]);
+    return true;
 }

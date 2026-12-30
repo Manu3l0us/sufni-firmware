@@ -10,13 +10,18 @@
 
 static int16_t raw_values[6];
 static int16_t raw_temperature;
-static void read_raw(struct imu_sensor *imu, int16_t raw[6]) {
+static bool temperature_fails;
+static int temperature_reads;
+static bool read_raw(struct imu_sensor *imu, int16_t raw[6]) {
     (void)imu;
     memcpy(raw, raw_values, sizeof(raw_values));
+    return true;
 }
-static int16_t read_temperature(struct imu_sensor *imu) {
+static bool read_temperature(struct imu_sensor *imu, int16_t *value) {
     (void)imu;
-    return raw_temperature;
+    temperature_reads++;
+    *value = raw_temperature;
+    return !temperature_fails;
 }
 static void set_raw(int ax, int ay, int az, int gx, int gy, int gz) {
     int values[6] = {ax, ay, az, gx, gy, gz};
@@ -98,7 +103,9 @@ static struct imu_sensor new_lsm6dso(void) {
                              .init = lsm6dso_init,
                              .check_availability = lsm6dso_check_availability,
                              .read_raw = lsm6dso_read_raw,
-                             .temperature_celsius = lsm6dso_temperature_celsius,
+                             .read_temperature = lsm6dso_read_temperature,
+                             .get_settings = lsm6dso_get_settings,
+                             .write_setting = lsm6dso_write_setting,
                              .temp_scale = LSM6DSO_TEMP_SCALE,
                              .temp_offset = LSM6DSO_TEMP_OFFSET};
     CHECK(imu_sensor_init(&imu));
@@ -139,19 +146,25 @@ static void lsm6dso_hits_stop_at_full_scale(void) {
     CHECK_NEAR(g[0], 8, 0.01);
 }
 
+static float celsius(struct imu_sensor *imu) {
+    float value = -1000;
+    CHECK(imu_sensor_get_temperature_celsius(imu, &value));
+    return value;
+}
+
 static void set_temperature(int16_t raw) { memcpy(&fake_lsm6dso.regs[0x20], &raw, 2); }
 
 static void lsm6ds3_is_detected(void) {
     struct imu_sensor imu = new_lsm6dso();
     float g[3];
     set_temperature(256);
-    CHECK_NEAR(imu_sensor_get_temperature_celsius(&imu), 26, 0.01);
+    CHECK_NEAR(celsius(&imu), 26, 0.01);
     CHECK_INT(fake_i2c_baudrate[0], 1000000);
 
     fake_lsm6dso.id = 0x69;
     imu = new_lsm6dso();
     set_temperature(-32);
-    CHECK_NEAR(imu_sensor_get_temperature_celsius(&imu), 23, 0.01);
+    CHECK_NEAR(celsius(&imu), 23, 0.01);
     CHECK_INT(fake_i2c_baudrate[0], 400000);
     fake_lsm6dso.accel_g[2] = 1;
     read_g(&imu, g);
@@ -159,6 +172,112 @@ static void lsm6ds3_is_detected(void) {
 
     fake_lsm6dso.id = 0x33; // some other chip
     CHECK(!imu_sensor_init(&imu));
+}
+
+// Bandwidths that the registers select according to the data sheets
+static float accel_cutoff_hz(void) {
+    const uint8_t *regs = fake_lsm6dso.regs;
+    CHECK_INT(regs[0x10] >> 4, 8); // 1.66 kHz
+    if (fake_lsm6dso.id == 0x69) {
+        static const float analog_hz[4] = {400, 200, 100, 50};
+        return regs[0x13] & 0x80 ? analog_hz[regs[0x10] & 3] : 400;
+    }
+    static const float divider[8] = {4, 10, 20, 45, 100, 200, 400, 800};
+    return 1667 / (regs[0x10] & 2 ? divider[regs[0x17] >> 5] : 2);
+}
+static float gyro_cutoff_hz(void) {
+    const uint8_t *regs = fake_lsm6dso.regs;
+    if (fake_lsm6dso.id == 0x69) {
+        static const float hz[9] = {0, 4.2f, 8.3f, 16.6f, 33.4f, 66.7f, 135.9f, 295.4f, 1057};
+        return hz[regs[0x11] >> 4];
+    }
+    static const float hz[8] = {304.2f, 220.7f, 166.6f, 453.2f, 99.6f, 49.8f, 25.1f, 12.5f};
+    CHECK_INT(regs[0x11] >> 4, 8);
+    return regs[0x13] & 2 ? hz[regs[0x15] & 7] : 1108;
+}
+
+static void filters_follow_the_sample_rate(void) {
+    static const uint16_t rates[] = {50, 100, 200, 400, 500, 1000};
+    struct imu_sensor imu = new_lsm6dso();
+    CHECK_NEAR(accel_cutoff_hz(), 83, 1); // the default is 200 Hz
+    CHECK_NEAR(gyro_cutoff_hz(), 99.6, 0.1);
+    for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+        imu_sensor_start(&imu, rates[i]);
+        CHECK(accel_cutoff_hz() <= rates[i] / 2.0f && accel_cutoff_hz() >= rates[i] / 8.0f);
+        CHECK(gyro_cutoff_hz() <= rates[i] / 2.0f + 0.2f && gyro_cutoff_hz() >= rates[i] / 8.0f);
+    }
+}
+
+static void lsm6ds3_filters_follow_the_sample_rate(void) {
+    static const uint16_t rates[] = {100, 200, 400, 1000};
+    fake_lsm6dso.id = 0x69;
+    struct imu_sensor imu = new_lsm6dso();
+    for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+        imu_sensor_start(&imu, rates[i]);
+        CHECK(accel_cutoff_hz() <= rates[i] / 2.0f);
+        if (rates[i] < 1000) { // no gyroscope rate suits 1000 Hz
+            CHECK(gyro_cutoff_hz() <= rates[i] * 0.75f);
+        }
+    }
+}
+
+static void failed_readings_repeat_the_last_value(void) {
+    struct imu_sensor imu = new_lsm6dso();
+    float g[3];
+    imu_sensor_start(&imu, 200);
+    fake_lsm6dso.accel_g[2] = 1;
+    read_g(&imu, g);
+    CHECK_INT(imu.read_errors, 0);
+    fake_lsm6dso.connected = false;
+    for (int i = 0; i < 5; i++) {
+        read_g(&imu, g);
+        CHECK_NEAR(g[2], 1, 0.001);
+    }
+    CHECK_INT(imu.read_errors, 5);
+    imu_sensor_start(&imu, 200);
+    CHECK_INT(imu.read_errors, 0);
+}
+
+static void sensor_recovers_after_losing_power(void) {
+    struct imu_sensor imu = new_lsm6dso();
+    uint8_t regs[sizeof(fake_lsm6dso.regs)];
+    float g[3];
+    imu_sensor_start(&imu, 200);
+    memcpy(regs, fake_lsm6dso.regs, sizeof(regs));
+    fake_lsm6dso.accel_g[2] = 1;
+    read_g(&imu, g);
+
+    fake_lsm6dso.connected = false;
+    memset(fake_lsm6dso.regs, 0, sizeof(fake_lsm6dso.regs));
+    for (int i = 0; i < 4; i++) { read_g(&imu, g); }
+    fake_lsm6dso.connected = true;
+    fake_lsm6dso.accel_g[2] = 2;
+    for (int i = 0; i < 10; i++) { read_g(&imu, g); }
+    CHECK_NEAR(g[2], 2, 0.001);
+    CHECK(memcmp(regs, fake_lsm6dso.regs, sizeof(regs)) == 0);
+    CHECK(imu.read_errors >= 4 && imu.read_errors <= 12);
+}
+
+static void temperature_is_read_once_a_second(void) {
+    struct imu_sensor imu = new_imu();
+    int16_t v[6];
+    float value;
+    imu.read_temperature = read_temperature;
+    imu.temp_scale = 10.0f;
+    imu.gyro_temp_coeff = 1.0f;
+    raw_temperature = 100; // 10 degrees above calibration
+    set_raw(0, 0, G, 50, 0, 0);
+    imu_sensor_start(&imu, 200);
+    temperature_reads = 0;
+    for (int i = 0; i < 1000; i++) {
+        temperature_fails = i > 300; // the last good value stays in use
+        imu_sensor_read(&imu, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+        CHECK_INT(v[3], 40);
+    }
+    CHECK_INT(temperature_reads, 5);
+    CHECK(!imu_sensor_get_temperature_celsius(&imu, &value));
+    CHECK(!imu_sensor_calibrate_stationary(&imu));
+    temperature_fails = false;
 }
 
 void imu_tests(void) {
@@ -169,4 +288,9 @@ void imu_tests(void) {
     RUN(lsm6dso_reads_one_g_at_rest);
     RUN(lsm6dso_hits_stop_at_full_scale);
     RUN(lsm6ds3_is_detected);
+    RUN(filters_follow_the_sample_rate);
+    RUN(lsm6ds3_filters_follow_the_sample_rate);
+    RUN(failed_readings_repeat_the_last_value);
+    RUN(sensor_recovers_after_losing_power);
+    RUN(temperature_is_read_once_a_second);
 }

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 struct imu_sensor;
+struct imu_setting;
 
 // Initialize hardware (I2C)
 // Sets up GPIOs, resets sensor, checks WHO_AM_I, configures Ranges
@@ -15,13 +16,14 @@ void mpu6050_init(struct imu_sensor *imu);
 bool mpu6050_check_availability(struct imu_sensor *imu);
 
 // Read raw 6-axis data: ax,ay,az,gx,gy,gz
-void mpu6050_read_raw(struct imu_sensor *imu, int16_t raw[6]);
+bool mpu6050_read_raw(struct imu_sensor *imu, int16_t raw[6]);
 
 // Read temperature (raw 16-bit value)
-int16_t mpu6050_read_temperature(struct imu_sensor *imu);
+bool mpu6050_read_temperature(struct imu_sensor *imu, int16_t *value);
 
-// Convert the raw value to degrees celsius
-float mpu6050_temperature_celsius(struct imu_sensor *imu);
+// Settings and filters for a sample rate
+uint8_t mpu6050_get_settings(const struct imu_sensor *imu, uint16_t sample_rate, struct imu_setting *settings);
+bool mpu6050_write_setting(struct imu_sensor *imu, struct imu_setting setting);
 
 // Device specific constants
 #define MPU6050_GYRO_TEMP_COEFF  0.0f   // Very different from unit to unit. You have to calculate yours

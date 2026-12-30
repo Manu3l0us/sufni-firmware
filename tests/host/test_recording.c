@@ -95,9 +95,10 @@ bool core1_wait_for_event(enum core1_dispatch_event expected_event, int32_t *eve
 // ----------------------------------------------------------------------------
 // What the main loop does
 
-static void read_raw(struct imu_sensor *imu, int16_t raw[6]) {
+static bool read_raw(struct imu_sensor *imu, int16_t raw[6]) {
     (void)imu;
     for (int i = 0; i < 6; i++) { raw[i] = (int16_t)i; }
+    return true;
 }
 
 static void start(void) {

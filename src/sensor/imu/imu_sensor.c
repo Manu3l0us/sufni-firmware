@@ -18,20 +18,60 @@ bool imu_sensor_available(struct imu_sensor *imu) {
     return false;
 }
 
-void imu_sensor_read_raw(struct imu_sensor *imu, int16_t *ax, int16_t *ay, int16_t *az, int16_t *gx, int16_t *gy,
-                         int16_t *gz) {
-    int16_t raw[6];
-    if (imu->read_raw) {
-        imu->read_raw(imu, raw);
-        *ax = raw[0];
-        *ay = raw[1];
-        *az = raw[2];
-        *gx = raw[3];
-        *gy = raw[4];
-        *gz = raw[5];
-    } else {
-        *ax = *ay = *az = *gx = *gy = *gz = 0;
+void imu_sensor_start(struct imu_sensor *imu, uint16_t sample_rate) {
+    imu->sample_rate = sample_rate;
+    imu->read_errors = 0;
+    imu->settings_pending = 0;
+    imu->temperature_wait = 0;
+    imu->temperature_diff = 0.0f;
+    memset(imu->last_values, 0, sizeof(imu->last_values));
+
+    if (imu->get_settings) {
+        imu->settings_count = imu->get_settings(imu, sample_rate, imu->settings);
+        for (uint8_t i = 0; i < imu->settings_count; i++) { imu->write_setting(imu, imu->settings[i]); }
     }
+}
+
+static bool all_equal(const int16_t values[3], int16_t expected) {
+    return values[0] == expected && values[1] == expected && values[2] == expected;
+}
+
+static bool read_valid_raw(struct imu_sensor *imu, int16_t raw[6]) {
+    if (!imu->read_raw || !imu->read_raw(imu, raw)) {
+        return false;
+    }
+    // A working accelerometer has some noise on every axis. All zeros mean that the sensor is switched off, and an
+    // unplugged SPI sensor reads as all zeros or all ones.
+    return !all_equal(raw, 0) && !all_equal(raw, -1);
+}
+
+// A sensor that lost power, for example through a loose cable, comes back switched off. This runs in the sampling
+// interrupt, so it only writes one setting per sample.
+static void restore_next_setting(struct imu_sensor *imu) {
+    if (imu->settings_pending == 0) {
+        imu->settings_pending = imu->settings_count;
+    }
+    if (imu->settings_pending > 0 &&
+        imu->write_setting(imu, imu->settings[imu->settings_count - imu->settings_pending])) {
+        imu->settings_pending--;
+    }
+}
+
+// Reads the temperature about once a second. It changes slowly, and the bus is shared with the fork sensor.
+static void update_temperature_diff(struct imu_sensor *imu) {
+    int16_t value;
+
+    if (!imu->read_temperature || imu->temp_scale <= 0.0f) {
+        return;
+    }
+    if (imu->temperature_wait > 0) {
+        imu->temperature_wait--;
+        return;
+    }
+    if (imu->read_temperature(imu, &value)) {
+        imu->temperature_diff = (float)(value - imu->calibration.cal_temperature) / imu->temp_scale;
+    }
+    imu->temperature_wait = imu->sample_rate;
 }
 
 // Rotation can combine several axes into a value beyond int16. A plain cast would flip its sign.
@@ -47,49 +87,43 @@ static int16_t clamp_to_int16(float value) {
 
 void imu_sensor_read(struct imu_sensor *imu, int16_t *ax, int16_t *ay, int16_t *az, int16_t *gx, int16_t *gy,
                      int16_t *gz) {
-    // Read raw values
     int16_t raw[6];
-    if (imu->read_raw) {
-        imu->read_raw(imu, raw);
-    } else {
-        memset(raw, 0, sizeof(raw));
-    }
+    int16_t *last = imu->last_values;
 
-    // Calculate temperature difference from calibration point if supported
-    float temp_diff = 0.0f;
-    if (imu->read_temperature && imu->temp_scale > 0.0f) {
-        int16_t current_temp = imu->read_temperature(imu);
-        temp_diff = (float)(current_temp - imu->calibration.cal_temperature) / imu->temp_scale;
+    if (imu->settings_pending > 0 || !read_valid_raw(imu, raw)) {
+        imu->read_errors++;
+        restore_next_setting(imu);
+        *ax = last[0], *ay = last[1], *az = last[2];
+        *gx = last[3], *gy = last[4], *gz = last[5];
+        return;
     }
+    update_temperature_diff(imu);
 
     // Apply temperature-compensated bias
     float a[3], g[3];
     for (int i = 0; i < 3; i++) {
-        a[i] = raw[i] - imu->calibration.accel_bias[i] - imu->accel_temp_coeff * temp_diff;
-        g[i] = raw[3 + i] - imu->calibration.gyro_bias[i] - imu->gyro_temp_coeff * temp_diff;
+        a[i] = raw[i] - imu->calibration.accel_bias[i] - imu->accel_temp_coeff * imu->temperature_diff;
+        g[i] = raw[3 + i] - imu->calibration.gyro_bias[i] - imu->gyro_temp_coeff * imu->temperature_diff;
     }
 
     // Apply rotation matrix: bike = R x sensor
     float (*R)[3] = imu->calibration.rotation.matrix;
 
-    *ax = clamp_to_int16(R[0][0] * a[0] + R[0][1] * a[1] + R[0][2] * a[2]);
-    *ay = clamp_to_int16(R[1][0] * a[0] + R[1][1] * a[1] + R[1][2] * a[2]);
-    *az = clamp_to_int16(R[2][0] * a[0] + R[2][1] * a[1] + R[2][2] * a[2]);
-
-    *gx = clamp_to_int16(R[0][0] * g[0] + R[0][1] * g[1] + R[0][2] * g[2]);
-    *gy = clamp_to_int16(R[1][0] * g[0] + R[1][1] * g[1] + R[1][2] * g[2]);
-    *gz = clamp_to_int16(R[2][0] * g[0] + R[2][1] * g[1] + R[2][2] * g[2]);
+    for (int i = 0; i < 3; i++) {
+        last[i] = clamp_to_int16(R[i][0] * a[0] + R[i][1] * a[1] + R[i][2] * a[2]);
+        last[3 + i] = clamp_to_int16(R[i][0] * g[0] + R[i][1] * g[1] + R[i][2] * g[2]);
+    }
+    *ax = last[0], *ay = last[1], *az = last[2];
+    *gx = last[3], *gy = last[4], *gz = last[5];
 }
 
-float imu_sensor_get_temperature_celsius(struct imu_sensor *imu) {
-    if (imu->temperature_celsius) {
-        return imu->temperature_celsius(imu);
+bool imu_sensor_get_temperature_celsius(struct imu_sensor *imu, float *celsius) {
+    int16_t raw;
+    if (!imu->read_temperature || imu->temp_scale <= 0.0f || !imu->read_temperature(imu, &raw)) {
+        return false;
     }
-    if (imu->read_temperature && imu->temp_scale > 0.0f) {
-        int16_t raw = imu->read_temperature(imu);
-        return imu->temp_offset + (float)raw / imu->temp_scale;
-    }
-    return 0.0f;
+    *celsius = imu->temp_offset + (float)raw / imu->temp_scale;
+    return true;
 }
 
 // Calibration
@@ -153,12 +187,8 @@ static bool average_readings(struct imu_sensor *imu, float average[6]) {
     int good = 0;
 
     for (int i = 0; i < CALIBRATION_SAMPLES; i++) {
-        int16_t raw[6] = {0};
-        if (imu->read_raw) {
-            imu->read_raw(imu, raw);
-        }
-        // The drivers return zeros if reading fails. A working sensor always feels gravity.
-        if (raw[0] != 0 || raw[1] != 0 || raw[2] != 0) {
+        int16_t raw[6];
+        if (read_valid_raw(imu, raw)) {
             for (int j = 0; j < 6; j++) { sum[j] += raw[j]; }
             good++;
         }
@@ -176,8 +206,8 @@ bool imu_sensor_calibrate_stationary(struct imu_sensor *imu) {
     float average[6];
 
     // Record temperature at start of calibration
-    if (imu->read_temperature) {
-        imu->calibration.cal_temperature = imu->read_temperature(imu);
+    if (imu->read_temperature && !imu->read_temperature(imu, &imu->calibration.cal_temperature)) {
+        return false;
     }
 
     if (!average_readings(imu, average)) {

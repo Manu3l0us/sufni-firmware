@@ -287,7 +287,7 @@ The global `fork_sensor` and `shock_sensor` instances are defined in the matchin
 
 ### IMU sensors (`src/sensor/imu/`)
 
-Interface: `struct imu_sensor` with `init`, `check_availability`, `read_raw`, `read_temperature`, `temperature_celsius`.
+Interface: `struct imu_sensor` with `init`, `check_availability`, `read_raw`, `read_temperature`, `get_settings`, `write_setting`.
 
 | Implementation | File        | Comm       |
 | -------------- | ----------- | ---------- |
@@ -299,7 +299,9 @@ Up to 3 IMU positions: **Frame** (on bike frame), **Fork** (on fork lowers), **R
 The `imu_sensor.c` layer adds:
 
 - **Two-phase calibration**: stationary (gyro bias, gravity vector) then tilted (forward direction from gravity shift). Builds a 3x3 rotation matrix mapping sensor frame to bike frame (X=forward, Y=left, Z=up).
-- **Temperature compensation**: Applies drift correction based on temperature difference from calibration point.
+- **Temperature compensation**: Applies drift correction based on temperature difference from calibration point. The temperature is read about once a second.
+- **Filters**: `imu_sensor_start()` selects chip filters that suit the sample rate before every recording and live session. At 200 Hz, the LSM6DSO removes vibrations above about 83 Hz (accelerometer) and 100 Hz (gyroscope). The LSM6DS3 has no separate gyroscope filter, so its gyroscope runs at a lower rate instead (136 Hz bandwidth).
+- **Read errors**: A failed reading repeats the last good values and is counted. The count is shown after the recording. A sensor that lost power gets its settings back, one per sample.
 - **Coordinate transform**: All readings are rotated to bike frame before recording.
 
 ### GPS sensor (`src/sensor/gps/`)

@@ -166,6 +166,9 @@ static uint8_t lsm6dso_reg(uint8_t reg) {
         // Counts per g for the FS_XL bits of CTRL1_XL: 2, 16, 4 and 8 g
         static const float counts_per_g[4] = {16384, 2048, 8192, 4096};
         float value = fake_lsm6dso.accel_g[(reg - 0x28) / 2] * counts_per_g[fake_lsm6dso.regs[0x10] >> 2 & 3];
+        if (fake_lsm6dso.regs[0x10] >> 4 == 0) {
+            value = 0; // switched off, as after a power loss
+        }
         int16_t counts = (int16_t)(value > 32767 ? 32767 : value < -32768 ? -32768 : value);
         return (reg & 1) ? (uint16_t)counts >> 8 : counts & 0xff;
     }
