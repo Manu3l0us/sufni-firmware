@@ -9,7 +9,9 @@
 #include "pico/cyw43_arch.h"
 #include "pico/time.h"
 
-#define WIFI_MAC_ADDRESS_LEN 6
+#define WIFI_MAC_ADDRESS_LEN   6
+#define STA_CONNECT_TIMEOUT_MS 20000
+#define STA_RETRY_DELAY_MS     500
 
 static bool wifi_running = false;
 static enum wifi_mode wifi_active_mode = WIFI_MODE_STA;
@@ -21,14 +23,39 @@ static struct netif *wifi_netif_for_mode(enum wifi_mode mode) {
     return &cyw43_state.netif[mode == WIFI_MODE_AP ? CYW43_ITF_AP : CYW43_ITF_STA];
 }
 
-static bool wifi_start_sta(const struct config *cfg, bool do_ntp) {
+// One failed attempt doesn't mean much: access points sometimes refuse a device that was connected a moment ago, and
+// the SDK's own function gives up then.
+static bool sta_connect(const struct config *cfg, wifi_should_stop_fn should_stop, void *context) {
+    absolute_time_t end = make_timeout_time_ms(STA_CONNECT_TIMEOUT_MS);
+
+    for (int attempt = 1; !time_reached(end); attempt++) {
+        int status = CYW43_LINK_FAIL;
+        if (cyw43_arch_wifi_connect_async(cfg->sta_ssid, cfg->sta_psk, CYW43_AUTH_WPA2_AES_PSK) == 0) {
+            do {
+                if (should_stop != NULL && should_stop(context)) {
+                    return false;
+                }
+                sleep_ms(10);
+                status = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
+            } while (status >= 0 && status != CYW43_LINK_UP && !time_reached(end));
+        }
+        if (status == CYW43_LINK_UP) {
+            LOG("WiFi", "Connected at attempt %d\n", attempt);
+            return true;
+        }
+        LOG("WiFi", "Attempt %d failed: status %d\n", attempt, status);
+        cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+        sleep_ms(STA_RETRY_DELAY_MS);
+    }
+    return false;
+}
+
+static bool wifi_start_sta(const struct config *cfg, bool do_ntp, wifi_should_stop_fn should_stop, void *context) {
     LOG("WiFi", "Enabling STA mode\n");
     cyw43_arch_enable_sta_mode();
 
     LOG("WiFi", "Connecting to SSID: %s\n", cfg->sta_ssid);
-    bool connected =
-        cyw43_arch_wifi_connect_timeout_ms(cfg->sta_ssid, cfg->sta_psk, CYW43_AUTH_WPA2_AES_PSK, 20000) == 0;
-    if (!connected) {
+    if (!sta_connect(cfg, should_stop, context)) {
         LOG("WiFi", "STA connection failed\n");
         cyw43_arch_disable_sta_mode();
         sleep_ms(100);
@@ -79,7 +106,7 @@ static bool wifi_start_ap(const struct config *cfg) {
     return true;
 }
 
-bool wifi_start_with_config(const struct config *cfg, bool do_ntp) {
+bool wifi_start_with_config(const struct config *cfg, bool do_ntp, wifi_should_stop_fn should_stop, void *context) {
     if (cfg == NULL) {
         return false;
     }
@@ -94,7 +121,7 @@ bool wifi_start_with_config(const struct config *cfg, bool do_ntp) {
     if (cfg->wifi_mode == WIFI_MODE_AP) {
         return wifi_start_ap(cfg);
     }
-    return wifi_start_sta(cfg, do_ntp);
+    return wifi_start_sta(cfg, do_ntp, should_stop, context);
 }
 
 void wifi_stop(void) {
