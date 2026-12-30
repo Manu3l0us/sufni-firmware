@@ -152,9 +152,8 @@ static void setup(void) {
 }
 
 // Counts samples and checks that the file consists of complete, correct chunks.
-static void check_file(const char *path, int *travel, int *imu) {
+static void check_file_start(const char *path, int size, int *travel, int *imu) {
     const uint8_t *data = fake_file_data(path);
-    int size = fake_file_size(path);
     int pos = sizeof(struct sst_header);
     *travel = *imu = 0;
     CHECK(size >= pos && memcmp(data, "SST", 3) == 0);
@@ -178,6 +177,10 @@ static void check_file(const char *path, int *travel, int *imu) {
         pos += chunk.length;
     }
     CHECK_INT(pos, size);
+}
+
+static void check_file(const char *path, int *travel, int *imu) {
+    check_file_start(path, fake_file_size(path), travel, imu);
 }
 
 static void check_can_record(const char *path) {
@@ -298,6 +301,29 @@ static void stopping_twice_does_not_freeze(void) {
     check_can_record("00002.SST");
 }
 
+static void power_failure_loses_at_most_5_seconds(void) {
+    int travel, imu;
+    int most_lost = 0;
+    setup();
+    start();
+    for (int i = 1; i <= 60 * 200; i++) { // one minute at 200 Hz
+        run(1);
+        sleep_ms(5);
+        while (storage_queue_has_pending_submit()) { sched_yield(); }
+        for (int loops = fake_idle_loops; fake_idle_loops - loops < 2;) { sched_yield(); } // core 1 may sync now
+        if (i % 50 == 0) {
+            check_file_start("00001.SST", fake_file_synced_size("00001.SST"), &travel, &imu);
+            int saved = travel < imu ? travel : imu;
+            most_lost = i - saved > most_lost ? i - saved : most_lost;
+        }
+    }
+    stop();
+    CHECK_INT(state, IDLE);
+    if (most_lost > 5 * 200) {
+        CHECK_INT(most_lost, 5 * 200);
+    }
+}
+
 static void card_removed_while_idle_is_noticed(void) {
     setup();
     check_can_record("00001.SST");
@@ -351,6 +377,7 @@ void recording_tests(void) {
     RUN(full_buffers_do_not_block_the_timers);
     RUN(stop_with_full_buffers_does_not_freeze);
     RUN(stopping_twice_does_not_freeze);
+    RUN(power_failure_loses_at_most_5_seconds);
     RUN(card_removed_while_idle_is_noticed);
     RUN(card_swapped_while_idle_is_restarted);
     RUN(unusable_card_is_reported_at_start);

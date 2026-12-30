@@ -93,12 +93,14 @@ struct temperature_record {
     float temperature_celsius;
 } __attribute__((packed));
 
-#define BUFFER_SIZE     2048
-#define GPS_BUFFER_SIZE 30
+// Samples that are still in a buffer are lost if the power fails, so keep these short.
+// At the default rates, a buffer is full after about 3 s.
+#define BUFFER_SIZE     512
+#define GPS_BUFFER_SIZE 10
 
-// IMU buffer size scales with number of configured IMUs: 1024/1536/2048
+// IMU buffer size scales with number of configured IMUs: 512/768/1024
 #if HAS_IMU
-#define IMU_BUFFER_SIZE ((IMU_COUNT + 1) * 512)
+#define IMU_BUFFER_SIZE ((IMU_COUNT + 1) * 256)
 #endif
 #define FILENAME_LENGTH                                                                                                \
     10 // filename is always in 00000.SST format,

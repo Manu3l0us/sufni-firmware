@@ -28,12 +28,15 @@
 static FIL recording;
 static bool recording_open = false;
 static uint32_t unsynced_bytes = 0;
+static uint64_t last_sync_us = 0;
 static uint64_t max_chunk_write_us = 0;
 static uint64_t max_sync_us = 0;
 static FATFS fs;
 static volatile bool card_failed = false;
 
+// Written data only survives a power failure once the file is synced.
 #define STORAGE_SYNC_THRESHOLD_BYTES (64u * 1024u)
+#define STORAGE_SYNC_INTERVAL_US     (2u * 1000u * 1000u)
 
 static void storage_send_event(enum storage_session_event event_id) {
     multicore_fifo_push_blocking(CORE1_FIFO_WORD(CORE1_FIFO_FAMILY_STORAGE_EVENT, event_id));
@@ -214,7 +217,8 @@ static FRESULT storage_sync_if_due(bool force) {
     if (unsynced_bytes == 0) {
         return FR_OK;
     }
-    if (!force && unsynced_bytes < STORAGE_SYNC_THRESHOLD_BYTES) {
+    if (!force && unsynced_bytes < STORAGE_SYNC_THRESHOLD_BYTES &&
+        time_us_64() - last_sync_us < STORAGE_SYNC_INTERVAL_US) {
         return FR_OK;
     }
 
@@ -224,6 +228,7 @@ static FRESULT storage_sync_if_due(bool force) {
     if (elapsed_us > max_sync_us) {
         max_sync_us = elapsed_us;
     }
+    last_sync_us = time_us_64();
     if (fr == FR_OK) {
         unsynced_bytes = 0;
     }
@@ -319,6 +324,7 @@ int storage_session_run(void) {
     storage_queue_reset();
     storage_control_reset();
     unsynced_bytes = 0;
+    last_sync_us = time_us_64();
     max_chunk_write_us = 0;
     max_sync_us = 0;
 
@@ -333,14 +339,11 @@ int storage_session_run(void) {
     }
 
     while (true) {
-        bool wrote = false;
-
         while (storage_queue_pop_submit(&descriptor)) {
             FRESULT fr = storage_write_descriptor(&descriptor);
             if (fr != FR_OK) {
                 return fail_session("Write queued chunk", fr);
             }
-            wrote = true;
             log_core1_drain();
 
             if (storage_control_snapshot(&control_request) && control_request.type == STORAGE_CONTROL_ABORT) {
@@ -348,11 +351,9 @@ int storage_session_run(void) {
             }
         }
 
-        if (wrote) {
-            FRESULT fr = storage_sync_if_due(false);
-            if (fr != FR_OK) {
-                return fail_session("Sync recording", fr);
-            }
+        FRESULT sync_fr = storage_sync_if_due(false);
+        if (sync_fr != FR_OK) {
+            return fail_session("Sync recording", sync_fr);
         }
 
         log_core1_drain();

@@ -5,8 +5,9 @@
 
 #include <string.h>
 
-#define STORAGE_SUBMIT_QUEUE_CAPACITY 16u
-#define STORAGE_RETURN_QUEUE_CAPACITY 16u
+// Must hold all recording buffers at once, see the pool sizes in data_acquisition.c.
+#define STORAGE_SUBMIT_QUEUE_CAPACITY 64u
+#define STORAGE_RETURN_QUEUE_CAPACITY 64u
 
 struct storage_descriptor_ring {
     struct storage_descriptor items[STORAGE_SUBMIT_QUEUE_CAPACITY];
