@@ -1,8 +1,10 @@
 #include "tcpserver.h"
 
 #include "lwip/apps/mdns.h"
+#include "lwip/apps/mdns_out.h"
 #include "lwip/netif.h"
 #include "lwip/tcp.h"
+#include "lwip/timeouts.h"
 #include "pico/time.h"
 #include "pico/unique_id.h"
 #include "wifi.h"
@@ -496,6 +498,19 @@ static bool tcp_server_open(struct tcpserver *server) {
     return true;
 }
 
+// lwIP only stops one of its mDNS timers here. The others would use the data after it was freed, which crashed the device
+// if the server was stopped soon after it had started.
+static void tcpserver_remove_mdns_netif(struct netif *netif) {
+    static const sys_timeout_handler timers[] = {
+        mdns_multicast_timeout_reset_ipv4,       mdns_multicast_probe_timeout_reset_ipv4,
+        mdns_multicast_timeout_25ttl_reset_ipv4, mdns_send_multicast_msg_delayed_ipv4,
+        mdns_send_unicast_msg_delayed_ipv4,
+    };
+
+    for (size_t i = 0; i < sizeof(timers) / sizeof(timers[0]); i++) { sys_untimeout(timers[i], netif); }
+    mdns_resp_remove_netif(netif);
+}
+
 static void tcpserver_teardown(struct tcpserver *server) {
     tcpserver_complete_error_disconnect(server);
 
@@ -518,7 +533,7 @@ static void tcpserver_teardown(struct tcpserver *server) {
         server->mdns_service_added = false;
     }
     if (server->mdns_netif_added && server->netif != NULL) {
-        mdns_resp_remove_netif(server->netif);
+        tcpserver_remove_mdns_netif(server->netif);
         server->mdns_netif_added = false;
     }
     cyw43_arch_lwip_end();
@@ -550,6 +565,7 @@ bool tcpserver_init(struct tcpserver *server, const struct tcpserver_options *op
     }
 
     if (server->options.enable_mdns) {
+        cyw43_arch_lwip_begin(); // the mDNS timers run in interrupts
         if (server->mdns_initialized) {
             mdns_resp_restart(server->netif);
         } else {
@@ -570,6 +586,7 @@ bool tcpserver_init(struct tcpserver *server, const struct tcpserver_options *op
         } else {
             LOG("TCP", "mDNS netif registration failed\n");
         }
+        cyw43_arch_lwip_end();
     }
 
     if (!tcp_server_open(server)) {
