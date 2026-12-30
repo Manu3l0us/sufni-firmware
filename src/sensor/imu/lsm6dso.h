@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 struct imu_sensor;
+struct imu_setting;
 
 // Initialize hardware (SPI or I2C based on imu->protocol)
 // Sets up GPIOs, resets sensor, checks WHO_AM_I, configures ODR/FS
@@ -15,13 +16,14 @@ void lsm6dso_init(struct imu_sensor *imu);
 bool lsm6dso_check_availability(struct imu_sensor *imu);
 
 // Read raw 6-axis data: ax,ay,az,gx,gy,gz
-void lsm6dso_read_raw(struct imu_sensor *imu, int16_t raw[6]);
+bool lsm6dso_read_raw(struct imu_sensor *imu, int16_t raw[6]);
 
 // Read temperature (raw 16-bit value, 256 LSB/degC, zero at 25degC)
-int16_t lsm6dso_read_temperature(struct imu_sensor *imu);
+bool lsm6dso_read_temperature(struct imu_sensor *imu, int16_t *value);
 
-// Convert the raw value to degrees celsius
-float lsm6dso_temperature_celsius(struct imu_sensor *imu);
+// Settings and filters for a sample rate
+uint8_t lsm6dso_get_settings(const struct imu_sensor *imu, uint16_t sample_rate, struct imu_setting *settings);
+bool lsm6dso_write_setting(struct imu_sensor *imu, struct imu_setting setting);
 
 // Device specific constants
 #define LSM6DSO_GYRO_TEMP_COEFF  0.328f // LSB/degC

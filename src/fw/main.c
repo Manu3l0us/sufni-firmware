@@ -155,11 +155,11 @@ static void on_gps_wait() {
 }
 #endif
 
-static void show_read_errors(const struct travel_sensor *sensor, const char *message) {
+static void show_read_errors(bool available, uint32_t errors, const char *message) {
     // Don't cover up an error message from saving the recording.
-    if (state == IDLE && sensor->available && sensor->read_errors > 0) {
+    if (state == IDLE && available && errors > 0) {
         char count[22];
-        snprintf(count, sizeof(count), "%lu bad samples", (unsigned long)sensor->read_errors);
+        snprintf(count, sizeof(count), "%lu bad samples", (unsigned long)errors);
         display_message_with_subtitle(&disp, message, count);
         sleep_ms(3000);
     }
@@ -171,8 +171,13 @@ static void on_rec_stop() {
     display_message(&disp, "Saving...");
     recording_stop();
 
-    show_read_errors(&fork_sensor, "Fork error");
-    show_read_errors(&shock_sensor, "Shock error");
+    show_read_errors(fork_sensor.available, fork_sensor.read_errors, "Fork error");
+    show_read_errors(shock_sensor.available, shock_sensor.read_errors, "Shock error");
+#if HAS_IMU
+    show_read_errors(imu_frame.available, imu_frame.read_errors, "Frame IMU");
+    show_read_errors(imu_fork.available, imu_fork.read_errors, "Fork IMU");
+    show_read_errors(imu_rear.available, imu_rear.read_errors, "Rear IMU");
+#endif
 }
 
 static void on_idle() {

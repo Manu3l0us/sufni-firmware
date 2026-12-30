@@ -79,7 +79,8 @@ struct imu_sensor imu_frame = {
     .check_availability = mpu6050_check_availability,
     .read_raw = mpu6050_read_raw,
     .read_temperature = mpu6050_read_temperature,
-    .temperature_celsius = mpu6050_temperature_celsius,
+    .get_settings = mpu6050_get_settings,
+    .write_setting = mpu6050_write_setting,
 };
 #elif IMU_FRAME == IMU_LSM6DSO
 struct imu_sensor imu_frame = {
@@ -101,7 +102,8 @@ struct imu_sensor imu_frame = {
     .check_availability = lsm6dso_check_availability,
     .read_raw = lsm6dso_read_raw,
     .read_temperature = lsm6dso_read_temperature,
-    .temperature_celsius = lsm6dso_temperature_celsius,
+    .get_settings = lsm6dso_get_settings,
+    .write_setting = lsm6dso_write_setting,
 };
 #else
 struct imu_sensor imu_frame = {.available = false};
@@ -122,7 +124,8 @@ struct imu_sensor imu_fork = {
     .check_availability = mpu6050_check_availability,
     .read_raw = mpu6050_read_raw,
     .read_temperature = mpu6050_read_temperature,
-    .temperature_celsius = mpu6050_temperature_celsius,
+    .get_settings = mpu6050_get_settings,
+    .write_setting = mpu6050_write_setting,
 };
 #elif IMU_FORK == IMU_LSM6DSO
 struct imu_sensor imu_fork = {
@@ -144,7 +147,8 @@ struct imu_sensor imu_fork = {
     .check_availability = lsm6dso_check_availability,
     .read_raw = lsm6dso_read_raw,
     .read_temperature = lsm6dso_read_temperature,
-    .temperature_celsius = lsm6dso_temperature_celsius,
+    .get_settings = lsm6dso_get_settings,
+    .write_setting = lsm6dso_write_setting,
 };
 #else
 struct imu_sensor imu_fork = {.available = false};
@@ -165,7 +169,8 @@ struct imu_sensor imu_rear = {
     .check_availability = mpu6050_check_availability,
     .read_raw = mpu6050_read_raw,
     .read_temperature = mpu6050_read_temperature,
-    .temperature_celsius = mpu6050_temperature_celsius,
+    .get_settings = mpu6050_get_settings,
+    .write_setting = mpu6050_write_setting,
 };
 #elif IMU_REAR == IMU_LSM6DSO
 struct imu_sensor imu_rear = {
@@ -187,7 +192,8 @@ struct imu_sensor imu_rear = {
     .check_availability = lsm6dso_check_availability,
     .read_raw = lsm6dso_read_raw,
     .read_temperature = lsm6dso_read_temperature,
-    .temperature_celsius = lsm6dso_temperature_celsius,
+    .get_settings = lsm6dso_get_settings,
+    .write_setting = lsm6dso_write_setting,
 };
 #else
 struct imu_sensor imu_rear = {.available = false};

@@ -168,6 +168,7 @@ int main(int argc, char **argv) {
         {"Not saved", "Card full or loose?", "cal-not-saved"},  {"Failed", "restart to try again", "cal-failed"},
         {"Not saved", "No sensor calibrated", "cal-nothing"},   {"No sensors", "Check the cables", "cal-no-sensors"},
         {"Fork error", "65535 bad samples", "fork-errors"},     {"Shock error", "65535 bad samples", "shock-errors"},
+        {"Frame IMU", "65535 bad samples", "frame-imu-errors"},
     };
     for (size_t i = 0; i < sizeof(subtitles) / sizeof(subtitles[0]); i++) {
         display_message_with_subtitle(&disp, subtitles[i][0], subtitles[i][1]);
