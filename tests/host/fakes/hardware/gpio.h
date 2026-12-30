@@ -2,6 +2,7 @@
 #include "pico/types.h"
 
 #define GPIO_FUNC_SPI 1
+#define GPIO_FUNC_UART 2
 #define GPIO_FUNC_I2C 3
 #define GPIO_OUT      true
 void gpio_init(uint gpio);
