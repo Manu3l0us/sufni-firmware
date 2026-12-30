@@ -276,7 +276,14 @@ static void core1_run_tcp_backend(void) {
     core1_publish_network_session_status(request.request_generation, session_id, NETWORK_SESSION_PHASE_WIFI_STARTING,
                                          NETWORK_SESSION_ERR_NONE);
 
-    if (!wifi_start_with_config(&request.config.config_snapshot, request.config.run_ntp)) {
+    if (!wifi_start_with_config(&request.config.config_snapshot, request.config.run_ntp,
+                                core1_network_session_should_stop, &stop_context)) {
+        if (stop_context.stop_requested) {
+            core1_publish_network_session_status(request.request_generation, session_id,
+                                                 NETWORK_SESSION_PHASE_CANCELLED, NETWORK_SESSION_ERR_CANCELLED);
+            core1_set_mode(CORE1_MODE_IDLE);
+            return;
+        }
         status = PICO_ERROR_GENERIC;
         core1_worker_status.last_error = status;
         core1_set_mode(CORE1_MODE_ERROR);
