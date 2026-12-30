@@ -170,8 +170,8 @@ static void on_rec_stop() {
     display_message(&disp, "Saving...");
     recording_stop();
 
-    show_read_errors(&fork_sensor, "FORK ERR");
-    show_read_errors(&shock_sensor, "SHOCK ERR");
+    show_read_errors(&fork_sensor, "Fork error");
+    show_read_errors(&shock_sensor, "Shock error");
 }
 
 static void on_idle() {

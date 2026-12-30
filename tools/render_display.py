@@ -28,6 +28,9 @@ MANUAL = {
     "gps_ok": "gps-ready",
     "msc_mode": "usb-drive",
     "sleep": "sleep",
+    "cal_comp": "cal-compress",
+    "imu_level": "cal-level",
+    "imu_tilt": "cal-tilt",
 }
 
 # Pictures with labels: the screen, and for each label the marked area in display pixels (left, top, right, bottom),
@@ -58,6 +61,18 @@ ANNOTATED = {
     "server_on": ("wifi", [
         ((30, 12, 98, 30), "right", "Wi-Fi server is on"),
         ((36, 39, 91, 47), "bottom", "Status: connected, app connected or live preview"),
+    ]),
+    "cal_exp": ("cal-extend", [
+        ((0, 0, 65, 7), "top", "Calibration is running"),
+        ((109, 0, 127, 7), "top", "Step 1 of 4"),
+        ((1, 12, 126, 40), "right", "What to do"),
+        ((24, 42, 103, 51), "right", "Sensors that answer"),
+        ((33, 55, 94, 63), "bottom", "Press Left when the bike is in position"),
+    ]),
+    "cal_problem": ("cal-not-moved", [
+        ((11, 0, 116, 16), "top", "What went wrong"),
+        ((2, 19, 125, 38), "right", "Details"),
+        ((0, 45, 120, 63), "right", "What the buttons\ndo now"),
     ]),
     "error": ("error-recording", [
         ((3, 0, 124, 16), "top", "What went wrong"),

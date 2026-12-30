@@ -64,7 +64,11 @@ static void complete_calibration_is_saved_and_applied(void) {
     setup();
     CHECK(calibration_run(&ctx));
     CHECK_INT(step, 4);
-    CHECK(fake_display_showed("CAL OK"));
+    CHECK(fake_display_showed("1/4 Extend"));
+    CHECK(fake_display_showed("2/4 Compress"));
+    CHECK(fake_display_showed("3/4 Level"));
+    CHECK(fake_display_showed("4/4 Tilt"));
+    CHECK(fake_display_showed("Calibrated"));
     CHECK(calibration_load(&data));
     CHECK_INT(data.travel.fork_baseline, 1000);
     CHECK_INT(data.travel.fork_inverted, 0);
@@ -98,7 +102,7 @@ static void unplug_fork(void) {
 
 static void check_only_shock_is_used(void) {
     struct calibration_data data;
-    CHECK(fake_display_showed("FORK ERR"));
+    CHECK(fake_display_showed("No fork"));
     CHECK(calibration_load(&data));
     CHECK_INT(data.travel.fork_baseline, TRAVEL_NOT_CALIBRATED);
     CHECK_INT(data.travel.shock_baseline, 500);
@@ -153,8 +157,8 @@ static void missing_fork_can_be_retried(void) {
     setup();
     fake_on_press = rider_plugging_in_fork;
     CHECK(calibration_run(&ctx));
-    CHECK(fake_display_showed("FORK ERR"));
-    CHECK(fake_display_showed("CAL OK"));
+    CHECK(fake_display_showed("No fork"));
+    CHECK(fake_display_showed("Calibrated"));
     CHECK(calibration_load(&data));
     CHECK_INT(data.travel.fork_baseline, 1000);
 }
@@ -173,7 +177,7 @@ static void fork_that_lost_power_is_noticed(void) {
     setup();
     fake_on_press = rider_with_loose_cable;
     CHECK(calibration_run(&ctx));
-    CHECK(fake_display_showed("FORK ERR"));
+    CHECK(fake_display_showed("No fork"));
     CHECK(calibration_load(&data));
     CHECK_INT(data.travel.fork_baseline, 1000);
 }
@@ -187,8 +191,8 @@ static void shock_that_does_not_move_is_reported(void) {
     fake_on_press = rider_not_moving_shock;
     fake_press_right = true; // use it anyway
     CHECK(calibration_run(&ctx));
-    CHECK(fake_display_showed("SHOCK STIL"));
-    CHECK(!fake_display_showed("FORK STILL"));
+    CHECK(fake_display_showed("The shock sensor saw"));
+    CHECK(!fake_display_showed("The fork sensor saw"));
 }
 
 static void check_imu_is_not_calibrated(void) {
@@ -205,7 +209,7 @@ static void bike_that_was_not_tilted_is_reported(void) {
     tilt_az = G;
     fake_press_right = true;
     CHECK(calibration_run(&ctx));
-    CHECK(fake_display_showed("NOT TILTED"));
+    CHECK(fake_display_showed("Too flat"));
     check_imu_is_not_calibrated();
 }
 
@@ -215,7 +219,7 @@ static void small_tilt_is_not_enough(void) {
     tilt_az = 4046;
     fake_press_right = true;
     CHECK(calibration_run(&ctx));
-    CHECK(fake_display_showed("NOT TILTED"));
+    CHECK(fake_display_showed("Too flat"));
 }
 
 static void tilt_of_11_degrees_is_enough(void) {
@@ -224,7 +228,7 @@ static void tilt_of_11_degrees_is_enough(void) {
     tilt_ax = 782;
     tilt_az = 4021;
     CHECK(calibration_run(&ctx));
-    CHECK(!fake_display_showed("NOT TILTED"));
+    CHECK(!fake_display_showed("Too flat"));
     CHECK(calibration_load(&data));
     CHECK(data.imu_fork.present);
 }
@@ -244,8 +248,8 @@ static void tilt_can_be_retried(void) {
     tilt_az = G;
     fake_on_press = rider_forgetting_to_tilt;
     CHECK(calibration_run(&ctx));
-    CHECK(fake_display_showed("NOT TILTED"));
-    CHECK(fake_display_showed("CAL OK"));
+    CHECK(fake_display_showed("Too flat"));
+    CHECK(fake_display_showed("Calibrated"));
     CHECK(calibration_load(&data));
     CHECK(data.imu_fork.present);
     CHECK(data.imu_fork.rotation[0][0] > 0.99f);
@@ -264,7 +268,7 @@ static void lost_imu_is_reported_in_both_steps(void) {
     fake_on_press = rider_losing_imu_when_level;
     fake_press_right = true;
     CHECK(calibration_run(&ctx));
-    CHECK(fake_display_showed("FORK IMU"));
+    CHECK(fake_display_showed("The fork IMU doesn't"));
     check_imu_is_not_calibrated();
 
     fakes_reset();
@@ -272,7 +276,7 @@ static void lost_imu_is_reported_in_both_steps(void) {
     fake_on_press = rider_losing_imu_when_tilted;
     fake_press_right = true;
     CHECK(calibration_run(&ctx));
-    CHECK(fake_display_showed("FORK IMU"));
+    CHECK(fake_display_showed("The fork IMU doesn't"));
     check_imu_is_not_calibrated();
 }
 
@@ -283,8 +287,8 @@ static void full_card_does_not_show_ok(void) {
     fake_on_press = rider_repeating;
     fake_disk_space_left = 3;
     CHECK(!calibration_run(&ctx));
-    CHECK(fake_display_showed("SAVE ERR"));
-    CHECK(!fake_display_showed("CAL OK"));
+    CHECK(fake_display_showed("Card full or loose?"));
+    CHECK(!fake_display_showed("Calibrated"));
     CHECK(!calibration_load(&data));
 }
 
