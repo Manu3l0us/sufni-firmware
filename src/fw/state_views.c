@@ -85,21 +85,21 @@ void display_gps_wait_view(ssd1306_t *disp, bool fix_ready, uint8_t satellites, 
     ssd1306_show(disp);
 }
 
-static uint32_t draw_sensor(ssd1306_t *disp, uint32_t x, bool available, const char *name) {
-    ui_draw_icon(disp, x, BOTTOM_ROW_Y, available ? UI_ICON_CHECK : UI_ICON_CROSS);
-    ssd1306_draw_string(disp, x + UI_ICON_SIZE + 1, BOTTOM_ROW_Y, 1, name);
+static uint32_t draw_sensor(ssd1306_t *disp, uint32_t x, uint32_t y, bool available, const char *name) {
+    ui_draw_icon(disp, x, y, available ? UI_ICON_CHECK : UI_ICON_CROSS);
+    ssd1306_draw_string(disp, x + UI_ICON_SIZE + 1, y, 1, name);
     return x + UI_ICON_SIZE + 1 + strlen(name) * 6;
 }
 
 static void draw_sensors(ssd1306_t *disp, const struct sensor_view_model *sensors) {
-    uint32_t x = draw_sensor(disp, 0, sensors->fork_available, "Fork");
-    x = draw_sensor(disp, x + 3, sensors->shock_available, "Shock");
+    uint32_t x = draw_sensor(disp, 0, BOTTOM_ROW_Y, sensors->fork_available, "Fork");
+    x = draw_sensor(disp, x + 3, BOTTOM_ROW_Y, sensors->shock_available, "Shock");
     if (sensors->imus_expected > 0) {
         char name[16] = "IMU";
         if (sensors->imus_available > 0 && sensors->imus_available < sensors->imus_expected) {
             snprintf(name, sizeof(name), "IMU%u/%u", sensors->imus_available, sensors->imus_expected);
         }
-        draw_sensor(disp, x + 3, sensors->imus_available >= sensors->imus_expected, name);
+        draw_sensor(disp, x + 3, BOTTOM_ROW_Y, sensors->imus_available >= sensors->imus_expected, name);
     }
 }
 
@@ -135,6 +135,36 @@ void display_idle_view(ssd1306_t *disp, const struct idle_view_model *model) {
     }
     ui_draw_text_centered(disp, DIGITS_Y, DIGIT_SCALE, text);
     draw_sensors(disp, &model->sensors);
+    ssd1306_show(disp);
+}
+
+void display_calibration_step(ssd1306_t *disp, const struct calibration_step_view *view) {
+    char step[8];
+
+    ssd1306_clear(disp);
+    ssd1306_draw_string(disp, 0, 0, 1, "Calibration");
+    snprintf(step, sizeof(step), "%u/%u", view->number, view->total);
+    ui_draw_small_right(disp, 0, step);
+    ui_draw_text_centered(disp, 13, TITLE_SCALE, view->title);
+    ui_draw_small_centered(disp, 33, view->line1);
+    if (view->line2 != NULL) {
+        ui_draw_small_centered(disp, 43, view->line2);
+    } else {
+        uint32_t x = draw_sensor(disp, 26, 43, view->fork_available, "Fork");
+        draw_sensor(disp, x + 3, 43, view->shock_available, "Shock");
+    }
+    ui_draw_small_centered(disp, BOTTOM_ROW_Y, "Left: done");
+    ssd1306_show(disp);
+}
+
+void display_calibration_problem(ssd1306_t *disp, const struct calibration_problem_view *view) {
+    ssd1306_clear(disp);
+    ui_draw_text_centered(disp, 0, TITLE_SCALE, view->title);
+    ui_draw_small_centered(disp, 20, view->line1);
+    ui_draw_small_centered(disp, 30, view->line2);
+    ssd1306_draw_string(disp, 0, 46, 1, "Left:  try again");
+    ssd1306_draw_string(disp, 0, BOTTOM_ROW_Y, 1, "Right:");
+    ssd1306_draw_string(disp, 42, BOTTOM_ROW_Y, 1, view->right);
     ssd1306_show(disp);
 }
 

@@ -294,6 +294,14 @@ void display_message_with_subtitle(ssd1306_t *disp, const char *message, const c
 void display_error(ssd1306_t *disp, const char *code, const char *hint) {
     display_message_with_subtitle(disp, code, hint);
 }
+void display_calibration_step(ssd1306_t *disp, const struct calibration_step_view *view) {
+    char text[32];
+    snprintf(text, sizeof(text), "%u/%u %s", view->number, view->total, view->title);
+    display_message(disp, text);
+}
+void display_calibration_problem(ssd1306_t *disp, const struct calibration_problem_view *view) {
+    display_message_with_subtitle(disp, view->title, view->line1);
+}
 void display_recording_view(ssd1306_t *disp, const struct recording_view_model *model) {
     char text[32];
     (void)disp;

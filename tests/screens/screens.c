@@ -133,6 +133,47 @@ int main(int argc, char **argv) {
     display_error(&disp, "SD ERR", "press a button"); // while recording
     save("error-recording");
 
+    static const struct {
+        const char *name;
+        struct calibration_step_view view;
+    } steps[] = {
+        {"cal-extend", {1, 4, "Extend", "Wheels off the ground", NULL, true, true}},
+        {"cal-compress", {2, 4, "Compress", "Push down and hold", NULL, true, true}},
+        {"cal-lost-shock", {2, 4, "Compress", "Push down and hold", NULL, true, false}},
+        {"cal-level", {3, 4, "Level", "Bike upright, both", "wheels on the ground", false, false}},
+        {"cal-tilt", {4, 4, "Tilt", "Lift the front wheel", "and hold it there", false, false}},
+    };
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        display_calibration_step(&disp, &steps[i].view);
+        save(steps[i].name);
+    }
+
+    static const struct {
+        const char *name;
+        struct calibration_problem_view view;
+    } problems[] = {
+        {"cal-no-fork", {"No fork", "The sensor doesn't", "answer. Check cable.", "go on without"}},
+        {"cal-no-shock", {"No shock", "The sensor doesn't", "answer. Check cable.", "go on without"}},
+        {"cal-not-moved", {"Not moved", "The shock sensor saw", "almost no movement.", "use it anyway"}},
+        {"cal-no-imu", {"No IMU", "The frame IMU doesn't", "answer. Check cable.", "go on without"}},
+        {"cal-too-flat", {"Too flat", "Lift the front wheel", "higher (10 degrees).", "go on without"}},
+    };
+    for (size_t i = 0; i < sizeof(problems) / sizeof(problems[0]); i++) {
+        display_calibration_problem(&disp, &problems[i].view);
+        save(problems[i].name);
+    }
+
+    static const char *const subtitles[][3] = {
+        {"Measuring", "Hold the bike still", "cal-measuring"}, {"Calibrated", "Saved to the SD card", "cal-saved"},
+        {"Not saved", "Card full or loose?", "cal-not-saved"},  {"Failed", "restart to try again", "cal-failed"},
+        {"Not saved", "No sensor calibrated", "cal-nothing"},   {"No sensors", "Check the cables", "cal-no-sensors"},
+        {"Fork error", "65535 bad samples", "fork-errors"},     {"Shock error", "65535 bad samples", "shock-errors"},
+    };
+    for (size_t i = 0; i < sizeof(subtitles) / sizeof(subtitles[0]); i++) {
+        display_message_with_subtitle(&disp, subtitles[i][0], subtitles[i][1]);
+        save(subtitles[i][2]);
+    }
+
     static const char *const messages[][2] = {
         {"Starting", "starting"},     {"Sensors...", "sensors"},   {"No sensors", "no-sensors"},
         {"Saving...", "saving"},      {"Connecting", "connecting"}, {"No Wi-Fi", "no-wifi"},

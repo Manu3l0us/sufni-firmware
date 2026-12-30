@@ -84,9 +84,9 @@ To re-trigger calibration on demand, hold the **Left** button while powering the
 
 Travel is calibrated for rotational sensors in a two step process:
 
-1. **Fully extend the suspension.** Lift the bike so the wheels hang free and the fork and shock are at their topped-out position. Press the left button to record the extended position.
+1. **Fully extend the suspension.** Lift the bike so the wheels hang free and the fork and shock are at their topped-out position. Press the left button to record the extended position. The check marks show whether the travel sensors answer. If you have no IMUs, there are only two steps.
 
-   ![travel calibration, extended step](pics/screens/cal_exp.png)
+   ![travel calibration, extended step, with labels](pics/screens/cal_exp.png)
 
 2. **Compress the suspension.** Push the bike down so all measured susensions compress slightly. Press the left button to record the compressed position.
 
@@ -94,10 +94,12 @@ Travel is calibrated for rotational sensors in a two step process:
 
 This allows the firmware to determine the zero value for the sensor and in which directions do the values change as the suspension compresses.
 
-If something goes wrong, the screen names the sensor and asks what to do:
+If something goes wrong, the screen says what happened and what the buttons do:
 
-- `FORK ERR` / `SHOCK ERR`: the sensor didn't respond. Check the cable and press **Left** to start again from the extended position, or **Right** to go on without this sensor. A skipped sensor is not recorded until you calibrate it.
-- `FORK STILL` / `SHOCK STIL`: the sensor barely moved between the two steps, so its direction may be wrong. Press **Left** to try again and compress further, or **Right** to use it anyway.
+![calibration problem with labels](pics/screens/cal_problem.png)
+
+- `No fork` / `No shock`: the sensor didn't respond. Check the cable and press **Left** to start again from the extended position, or **Right** to go on without this sensor. A skipped sensor is not recorded until you calibrate it.
+- `Not moved`: the sensor barely moved between the two steps, so its direction may be wrong. Press **Left** to try again and compress further, or **Right** to use it anyway.
 
 After the second step, the device moves on to the IMU steps (if any IMUs are configured).
 
@@ -113,14 +115,14 @@ IMU calibration has two physical positions. Do this on a flat, level surface. Th
 
    ![imu calibration, tilt step](pics/screens/imu_tilt.png)
 
-If something goes wrong, the display says so:
+Hold the bike still while the screen shows `Measuring`. If something goes wrong, the screen says so:
 
-- `FRAME IMU` / `FORK IMU` / `REAR IMU`: this IMU could not be read. Check the cable.
-- `NOT TILTED`: the bike was tilted by less than 10 degrees, so the forward direction can't be determined. Lift the front wheel higher.
+- `No IMU`: the IMU named on the screen could not be read. Check the cable.
+- `Too flat`: the bike was tilted by less than 10 degrees, so the forward direction can't be determined. Lift the front wheel higher.
 
 Press **Left** to repeat the step, or **Right** to go on without calibrating the IMU. An IMU without calibration is still recorded, but in its own directions instead of the bike's.
 
-After the last step, the device saves everything together and shows `CAL OK`. Until then your previous calibration is kept. `SAVE ERR` means the SD card couldn't be written, for example because it is full.
+After the last step, the device saves everything together and shows `Calibrated`. Until then your previous calibration is kept. `Not saved` means that the SD card couldn't be written, for example because it is full, or that no sensor was calibrated. Calibration then starts again, up to three times in total.
 
 ### Re-running calibration later
 

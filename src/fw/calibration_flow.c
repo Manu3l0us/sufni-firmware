@@ -3,8 +3,8 @@
 #include "calibration_storage.h"
 #include "display.h"
 #include "hardware_config.h"
-#include "helpers.h"
 #include "sensor_setup.h"
+#include "state_views.h"
 
 #include "hardware/gpio.h"
 #include "pico/time.h"
@@ -28,47 +28,31 @@ static bool has_any_recordable_sensor(struct calibration_ctx *ctx) {
     return has_any_available_travel(ctx) || has_any_imu(ctx);
 }
 
-// Idle display update
-static void idle_update(struct calibration_ctx *ctx, const char *message) {
-    bool battery = on_battery();
-    uint8_t voltage_pct = battery_percentage(read_voltage());
-
-    char battery_str[5] = " PWR";
-    if (battery) {
-        if (voltage_pct > 99) {
-            snprintf(battery_str, sizeof(battery_str), "FULL");
-        } else {
-            snprintf(battery_str, sizeof(battery_str), "% 3d%%", voltage_pct);
-        }
-    }
-
-    ssd1306_clear(ctx->disp);
-    ssd1306_draw_string(ctx->disp, 96, 0, 1, battery_str);
-    ssd1306_draw_string(ctx->disp, 0, 0, 2, message);
-    if (ctx->fork->check_availability(ctx->fork)) {
-        ssd1306_draw_string(ctx->disp, 0, 24, 1, "fork");
-    }
-    if (ctx->shock->check_availability(ctx->shock)) {
-        ssd1306_draw_string(ctx->disp, 40, 24, 1, "shock");
-    }
-    ssd1306_show(ctx->disp);
-}
-
 static void wait_for_release(uint button) {
     sleep_ms(50); // debounce
     while (!gpio_get(button)) { tight_loop_contents(); }
     sleep_ms(50); // debounce release
 }
 
-// Simple button poll to advance calibration steps
-static void wait_for_left_button(struct calibration_ctx *ctx, const char *message) {
+// Shows what to do and waits for the left button. The display is updated while waiting, so that a sensor plugged in
+// late shows up.
+static void wait_for_step(struct calibration_ctx *ctx, uint8_t number, uint8_t total, const char *title,
+                          const char *line1, const char *line2) {
+    struct calibration_step_view view = {
+        .number = number, .total = total, .title = title, .line1 = line1, .line2 = line2};
     absolute_time_t update_time = get_absolute_time();
+    bool drawn = false;
 
+    LOG("CAL", "Step %u/%u: %s\n", view.number, view.total, view.title);
     while (true) {
-        // Update display periodically
-        if (absolute_time_diff_us(get_absolute_time(), update_time) < 0) {
+        if (!drawn || absolute_time_diff_us(get_absolute_time(), update_time) < 0) {
+            drawn = true;
             update_time = make_timeout_time_ms(500);
-            idle_update(ctx, message);
+            if (view.line2 == NULL) {
+                view.fork_available = ctx->fork->check_availability(ctx->fork);
+                view.shock_available = ctx->shock->check_availability(ctx->shock);
+            }
+            display_calibration_step(ctx->disp, &view);
         }
 
         if (!gpio_get(BUTTON_LEFT)) {
@@ -85,17 +69,17 @@ static void wait_for_left_button(struct calibration_ctx *ctx, const char *messag
 
 struct travel_calibration {
     struct travel_sensor *sensor;
-    const char *error_message;
-    const char *still_message;
+    struct calibration_problem_view missing;
+    struct calibration_problem_view still;
     uint16_t expanded_baseline;
     bool used;
     bool failed;
 };
 
 // Returns true to retry (left button), false to go on (right button).
-static bool ask_retry(struct calibration_ctx *ctx, const char *message, const char *choices) {
-    LOG("CAL", "%s\n", message);
-    display_message_with_subtitle(ctx->disp, message, choices);
+static bool ask_retry(struct calibration_ctx *ctx, const struct calibration_problem_view *problem) {
+    LOG("CAL", "%s: %s %s\n", problem->title, problem->line1, problem->line2);
+    display_calibration_problem(ctx->disp, problem);
 
     while (true) {
         if (!gpio_get(BUTTON_RIGHT)) {
@@ -114,7 +98,7 @@ static bool ask_retry(struct calibration_ctx *ctx, const char *message, const ch
 static bool resolve_failures(struct calibration_ctx *ctx, struct travel_calibration travel[2]) {
     for (int i = 0; i < 2; i++) {
         if (travel[i].used && travel[i].failed) {
-            if (ask_retry(ctx, travel[i].error_message, "L:retry R:skip")) {
+            if (ask_retry(ctx, &travel[i].missing)) {
                 return false;
             }
             travel[i].used = false;
@@ -151,23 +135,30 @@ static bool do_travel_compressed(struct calibration_ctx *ctx, struct travel_cali
         return false;
     }
     for (int i = 0; i < 2; i++) {
-        if (still[i] && ask_retry(ctx, travel[i].still_message, "L:retry R:use anyway")) {
+        if (still[i] && ask_retry(ctx, &travel[i].still)) {
             return false;
         }
     }
     return true;
 }
 
-static bool do_travel(struct calibration_ctx *ctx, struct travel_cal_data *result) {
+static bool do_travel(struct calibration_ctx *ctx, uint8_t total_steps, struct travel_cal_data *result) {
+    static const char *const no_answer = "answer. Check cable.";
+    static const char *const no_movement = "almost no movement.";
     struct travel_calibration travel[2] = {
-        {.sensor = ctx->fork, .error_message = "FORK ERR", .still_message = "FORK STILL", .used = true},
-        {.sensor = ctx->shock, .error_message = "SHOCK ERR", .still_message = "SHOCK STIL", .used = true},
+        {.sensor = ctx->fork,
+         .missing = {"No fork", "The sensor doesn't", no_answer, "go on without"},
+         .still = {"Not moved", "The fork sensor saw", no_movement, "use it anyway"},
+         .used = true},
+        {.sensor = ctx->shock,
+         .missing = {"No shock", "The sensor doesn't", no_answer, "go on without"},
+         .still = {"Not moved", "The shock sensor saw", no_movement, "use it anyway"},
+         .used = true},
     };
 
     // A retry always starts with the expanded position again.
     while (true) {
-        idle_update(ctx, "CAL EXP");
-        wait_for_left_button(ctx, "CAL EXP");
+        wait_for_step(ctx, 1, total_steps, "Extend", "Wheels off the ground", NULL);
         if (!do_travel_expanded(ctx, travel)) {
             continue;
         }
@@ -175,8 +166,7 @@ static bool do_travel(struct calibration_ctx *ctx, struct travel_cal_data *resul
             break;
         }
 
-        idle_update(ctx, "CAL COMP");
-        wait_for_left_button(ctx, "CAL COMP");
+        wait_for_step(ctx, 2, total_steps, "Compress", "Push down and hold", NULL);
         if (do_travel_compressed(ctx, travel)) {
             break;
         }
@@ -248,7 +238,7 @@ static void apply_loaded_calibration(struct calibration_ctx *ctx, const struct c
 struct imu_step {
     struct imu_sensor *sensor;
     struct imu_cal_data *result;
-    const char *error_message;
+    const char *missing;
     bool used;
 };
 
@@ -262,19 +252,19 @@ static bool any_imu_used(const struct imu_step imus[3]) { return imus[0].used ||
 
 // Both steps ask what to do about an IMU that can't be read. Returns true to repeat the step.
 static bool retry_imu(struct calibration_ctx *ctx, struct imu_step *imu) {
-    if (ask_retry(ctx, imu->error_message, "L:retry R:skip")) {
+    const struct calibration_problem_view problem = {"No IMU", imu->missing, "answer. Check cable.", "go on without"};
+    if (ask_retry(ctx, &problem)) {
         return true;
     }
     skip_imu(imu);
     return false;
 }
 
-static void do_imu_stationary(struct calibration_ctx *ctx, struct imu_step imus[3]) {
+static void do_imu_stationary(struct calibration_ctx *ctx, uint8_t total_steps, struct imu_step imus[3]) {
     bool retry = true;
     while (retry && any_imu_used(imus)) {
-        idle_update(ctx, "IMU LEVEL");
-        wait_for_left_button(ctx, "IMU LEVEL");
-        display_message(ctx->disp, "IMU STAT..");
+        wait_for_step(ctx, total_steps - 1, total_steps, "Level", "Bike upright, both", "wheels on the ground");
+        display_message_with_subtitle(ctx->disp, "Measuring", "Hold the bike still");
         LOG("CAL", "Starting IMU stationary calibration\n");
 
         retry = false;
@@ -286,14 +276,13 @@ static void do_imu_stationary(struct calibration_ctx *ctx, struct imu_step imus[
     }
 }
 
-static void do_imu_tilt(struct calibration_ctx *ctx, struct imu_step imus[3]) {
+static void do_imu_tilt(struct calibration_ctx *ctx, uint8_t total_steps, struct imu_step imus[3]) {
     bool retry = true;
     while (retry && any_imu_used(imus)) {
         bool too_small[3] = {false};
 
-        idle_update(ctx, "IMU TILT");
-        wait_for_left_button(ctx, "IMU TILT");
-        display_message(ctx->disp, "IMU TILT..");
+        wait_for_step(ctx, total_steps, total_steps, "Tilt", "Lift the front wheel", "and hold it there");
+        display_message_with_subtitle(ctx->disp, "Measuring", "Hold the bike still");
         LOG("CAL", "Starting IMU tilt calibration\n");
 
         retry = false;
@@ -307,7 +296,8 @@ static void do_imu_tilt(struct calibration_ctx *ctx, struct imu_step imus[3]) {
             }
         }
         if (!retry && (too_small[0] || too_small[1] || too_small[2])) {
-            retry = ask_retry(ctx, "NOT TILTED", "L:retry R:skip");
+            retry = ask_retry(ctx, &(struct calibration_problem_view){"Too flat", "Lift the front wheel",
+                                                                      "higher (10 degrees).", "go on without"});
             for (int i = 0; i < 3 && !retry; i++) {
                 if (too_small[i]) {
                     skip_imu(&imus[i]);
@@ -318,16 +308,16 @@ static void do_imu_tilt(struct calibration_ctx *ctx, struct imu_step imus[3]) {
 }
 
 // Returns false if no IMU was calibrated.
-static bool do_imus(struct calibration_ctx *ctx, struct calibration_data *result) {
+static bool do_imus(struct calibration_ctx *ctx, uint8_t total_steps, struct calibration_data *result) {
     struct imu_step imus[3] = {
-        {.sensor = ctx->imu_frame, .result = &result->imu_frame, .error_message = "FRAME IMU"},
-        {.sensor = ctx->imu_fork, .result = &result->imu_fork, .error_message = "FORK IMU"},
-        {.sensor = ctx->imu_rear, .result = &result->imu_rear, .error_message = "REAR IMU"},
+        {.sensor = ctx->imu_frame, .result = &result->imu_frame, .missing = "The frame IMU doesn't"},
+        {.sensor = ctx->imu_fork, .result = &result->imu_fork, .missing = "The fork IMU doesn't"},
+        {.sensor = ctx->imu_rear, .result = &result->imu_rear, .missing = "The rear IMU doesn't"},
     };
     for (int i = 0; i < 3; i++) { imus[i].used = imus[i].sensor && imus[i].sensor->available; }
 
-    do_imu_stationary(ctx, imus);
-    do_imu_tilt(ctx, imus);
+    do_imu_stationary(ctx, total_steps, imus);
+    do_imu_tilt(ctx, total_steps, imus);
 
     for (int i = 0; i < 3; i++) {
         if (imus[i].used) {
@@ -372,38 +362,40 @@ bool calibration_run(struct calibration_ctx *ctx) {
 
         if (!has_any_recordable_sensor(ctx)) {
             LOG("CAL", "No travel or IMU sensors available for calibration\n");
-            display_message(ctx->disp, "NO SENS");
-            sleep_ms(1000);
+            display_message_with_subtitle(ctx->disp, "No sensors", "Check the cables");
+            sleep_ms(2000);
             continue;
         }
 
-        bool travel_calibrated = has_any_available_travel(ctx) && do_travel(ctx, &result.travel);
+        bool has_travel = has_any_available_travel(ctx);
+        uint8_t total_steps = (has_travel ? 2 : 0) + (has_any_imu(ctx) ? 2 : 0);
+        bool travel_calibrated = has_travel && do_travel(ctx, total_steps, &result.travel);
         if (!travel_calibrated && !has_any_imu(ctx)) {
-            display_message(ctx->disp, "CAL ERR");
-            sleep_ms(1000);
+            display_message_with_subtitle(ctx->disp, "Not saved", "No sensor calibrated");
+            sleep_ms(2000);
             continue;
         }
 
-        bool imu_calibrated = has_any_imu(ctx) && do_imus(ctx, &result);
+        bool imu_calibrated = has_any_imu(ctx) && do_imus(ctx, total_steps, &result);
         if (!travel_calibrated && !imu_calibrated) {
-            display_message(ctx->disp, "CAL ERR");
-            sleep_ms(1000);
+            display_message_with_subtitle(ctx->disp, "Not saved", "No sensor calibrated");
+            sleep_ms(2000);
             continue;
         }
 
         if (!calibration_save(&result)) {
-            display_message(ctx->disp, "SAVE ERR");
-            sleep_ms(1000);
+            display_message_with_subtitle(ctx->disp, "Not saved", "Card full or loose?");
+            sleep_ms(2000);
             continue;
         }
 
-        display_message(ctx->disp, "CAL OK");
+        display_message_with_subtitle(ctx->disp, "Calibrated", "Saved to the SD card");
         sleep_ms(1000);
         return true;
     }
 
     LOG("CAL", "Calibration failed after %d attempts\n", CAL_MAX_RETRIES);
-    display_message(ctx->disp, "CAL FAIL");
+    display_message_with_subtitle(ctx->disp, "Failed", "restart to try again");
     return false;
 }
 

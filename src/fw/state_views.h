@@ -33,6 +33,25 @@ struct recording_view_model {
     struct sensor_view_model sensors;
 };
 
+// One step of the calibration: what to do before pressing the left button.
+struct calibration_step_view {
+    uint8_t number;
+    uint8_t total;
+    const char *title;
+    const char *line1;
+    const char *line2; // NULL: show whether the travel sensors answer
+    bool fork_available;
+    bool shock_available;
+};
+
+// A problem during calibration. The left button always repeats the step.
+struct calibration_problem_view {
+    const char *title;
+    const char *line1;
+    const char *line2;
+    const char *right; // what the right button does
+};
+
 void display_message(ssd1306_t *disp, const char *message);
 void display_message_with_subtitle(ssd1306_t *disp, const char *message, const char *subtitle);
 // Explains an error code such as "SD ERR". The hint at the bottom says what to do next.
@@ -40,6 +59,8 @@ void display_error(ssd1306_t *disp, const char *code, const char *hint);
 void display_wifi_view(ssd1306_t *disp, const char *status);
 void display_gps_wait_view(ssd1306_t *disp, bool fix_ready, uint8_t satellites, float epe);
 void display_idle_view(ssd1306_t *disp, const struct idle_view_model *model);
+void display_calibration_step(ssd1306_t *disp, const struct calibration_step_view *view);
+void display_calibration_problem(ssd1306_t *disp, const struct calibration_problem_view *view);
 void display_recording_view(ssd1306_t *disp, const struct recording_view_model *model);
 
 #endif // STATE_VIEWS_H
