@@ -19,6 +19,8 @@ void recording_stop_gps_timer(void);
 
 void recording_reset_buffers(void);
 void recording_start(ssd1306_t *disp);
+// Call from the main loop while recording. Ends the recording if the card or the buffers failed.
+void recording_service(void);
 void recording_stop(void);
 
 #endif // DATA_ACQUISITION_H

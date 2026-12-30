@@ -1,11 +1,13 @@
 #include "fakes.h"
 
 #include "as5600.h"
+#include "diskio.h"
 #include "ff.h"
 #include "ff_stdio.h"
 #include "hardware/adc.h"
 #include "hardware/i2c.h"
 #include "hardware/spi.h"
+#include "hw_config.h"
 #include "pico/error.h"
 #include "pico/stdlib.h"
 #include "ssd1306.h"
@@ -15,6 +17,7 @@
 #include "../../../src/fw/helpers.h"
 #include "../../../src/util/i2c_safe.h"
 
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,12 +27,58 @@
 // ----------------------------------------------------------------------------
 // Time and buttons
 
-static absolute_time_t now_us;
+static _Atomic absolute_time_t now_us;
 absolute_time_t get_absolute_time(void) { return now_us; }
 absolute_time_t make_timeout_time_ms(uint32_t ms) { return now_us + ms * 1000ull; }
 int64_t absolute_time_diff_us(absolute_time_t from, absolute_time_t to) { return (int64_t)(to - from); }
 void sleep_ms(uint32_t ms) { now_us += ms * 1000ull; }
-void tight_loop_contents(void) { now_us += 1; }
+uint64_t time_us_64(void) { return now_us; }
+void tight_loop_contents(void) {
+    now_us += 1;
+    sched_yield();
+}
+
+#define MAX_TIMERS 8
+static repeating_timer_t *timers[MAX_TIMERS];
+
+bool add_repeating_timer_us(int64_t delay_us, repeating_timer_callback_t callback, void *user_data,
+                            repeating_timer_t *timer) {
+    (void)delay_us;
+    for (int i = 0; i < MAX_TIMERS; i++) {
+        if (timers[i] == NULL) {
+            timer->callback = callback;
+            timer->user_data = user_data;
+            timers[i] = timer;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cancel_repeating_timer(repeating_timer_t *timer) {
+    for (int i = 0; i < MAX_TIMERS; i++) {
+        if (timers[i] == timer) {
+            timers[i] = NULL;
+            return true;
+        }
+    }
+    return false;
+}
+
+void fake_run_timers(void) {
+    for (int i = 0; i < MAX_TIMERS; i++) {
+        repeating_timer_t *timer = timers[i];
+        if (timer != NULL && !timer->callback(timer)) {
+            timers[i] = NULL;
+        }
+    }
+}
+
+int fake_active_timers(void) {
+    int count = 0;
+    for (int i = 0; i < MAX_TIMERS; i++) { count += timers[i] != NULL; }
+    return count;
+}
 
 void (*fake_on_press)(int press);
 bool fake_press_right;
@@ -250,7 +299,7 @@ void ssd1306_draw_string(ssd1306_t *disp, uint32_t x, uint32_t y, uint32_t scale
 // SD card
 
 #define MAX_FILES 16
-#define MAX_SIZE  4096
+#define MAX_SIZE  (256 * 1024)
 #define FIL_MAGIC 0x46414b45u
 
 static struct {
@@ -261,6 +310,35 @@ static struct {
 } files[MAX_FILES];
 
 int fake_disk_space_left;
+volatile bool fake_card_present;
+volatile bool fake_card_blocked;
+static bool card_lost;
+static sd_card_t sd_card;
+
+sd_card_t *sd_get_by_num(size_t num) { return num == 0 ? &sd_card : NULL; }
+
+static bool card_works(void) {
+    card_lost = card_lost || !fake_card_present;
+    return !card_lost;
+}
+
+DRESULT disk_read(BYTE pdrv, BYTE *buff, uint32_t sector, UINT count) {
+    (void)pdrv, (void)sector;
+    memset(buff, 0, count * FF_MAX_SS);
+    return card_works() ? RES_OK : RES_ERROR;
+}
+
+FRESULT f_mount(FATFS *fs, const char *path, BYTE now) {
+    (void)fs, (void)path, (void)now;
+    if (!fake_card_present) {
+        return FR_NOT_READY;
+    }
+    if (sd_card.state.m_Status & STA_NOINIT) {
+        sd_card.state.m_Status = 0;
+        card_lost = false;
+    }
+    return card_works() ? FR_OK : FR_DISK_ERR;
+}
 
 static int find_file(const char *path) {
     for (int i = 0; i < MAX_FILES; i++) {
@@ -317,6 +395,9 @@ void fake_file_truncate(const char *path, size_t len) {
 FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
     int i = find_file(path);
     fp->magic = 0;
+    if (!card_works()) {
+        return FR_DISK_ERR;
+    }
     if (i >= 0 && (mode & FA_CREATE_NEW)) {
         return FR_EXIST;
     }
@@ -338,13 +419,16 @@ FRESULT f_close(FIL *fp) {
         return FR_INVALID_OBJECT;
     }
     fp->magic = 0;
-    return FR_OK;
+    return card_works() ? FR_OK : FR_DISK_ERR;
 }
 
 FRESULT f_read(FIL *fp, void *buff, UINT btr, UINT *br) {
     *br = 0;
     if (fp->magic != FIL_MAGIC || !(fp->mode & FA_READ)) {
         return FR_INVALID_OBJECT;
+    }
+    if (!card_works()) {
+        return FR_DISK_ERR;
     }
     size_t left = files[fp->file].size - fp->pos;
     UINT n = btr < left ? btr : (UINT)left;
@@ -359,6 +443,10 @@ FRESULT f_write(FIL *fp, const void *buff, UINT btw, UINT *bw) {
     *bw = 0;
     if (fp->magic != FIL_MAGIC || !(fp->mode & FA_WRITE)) {
         return FR_INVALID_OBJECT;
+    }
+    while (fake_card_blocked) { sched_yield(); }
+    if (!card_works()) {
+        return FR_DISK_ERR;
     }
     UINT n = btw;
     if (fake_disk_space_left >= 0 && n > (UINT)fake_disk_space_left) {
@@ -387,7 +475,28 @@ FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
     return FR_OK;
 }
 
-FRESULT f_sync(FIL *fp) { return fp->magic == FIL_MAGIC ? FR_OK : FR_INVALID_OBJECT; }
+FRESULT f_sync(FIL *fp) {
+    if (fp->magic != FIL_MAGIC) {
+        return FR_INVALID_OBJECT;
+    }
+    return card_works() ? FR_OK : FR_DISK_ERR;
+}
+
+FSIZE_t f_tell(FIL *fp) { return fp->pos; }
+
+FRESULT f_truncate(FIL *fp) {
+    if (!card_works()) {
+        return FR_DISK_ERR;
+    }
+    files[fp->file].size = fp->pos;
+    return FR_OK;
+}
+
+FRESULT f_mkdir(const char *path) {
+    (void)path;
+    return FR_OK;
+}
+
 FSIZE_t f_size(FIL *fp) { return files[fp->file].size; }
 
 FRESULT f_stat(const char *path, FILINFO *fno) {
@@ -432,7 +541,7 @@ int ff_rename(const char *from, const char *to, int overwrite) {
 FRESULT f_opendir(DIR *dp, const char *path) {
     snprintf(dp->path, sizeof(dp->path), "%s%s", path, path[0] ? "/" : "");
     dp->next = 0;
-    return FR_OK;
+    return card_works() ? FR_OK : FR_DISK_ERR;
 }
 
 FRESULT f_readdir(DIR *dp, FILINFO *fno) {
@@ -482,6 +591,10 @@ void fakes_reset(void) {
     display_log[0] = 0;
     memset(files, 0, sizeof(files));
     fake_disk_space_left = -1;
+    fake_card_present = true;
+    fake_card_blocked = card_lost = false;
+    sd_card.state.m_Status = 0;
+    memset(timers, 0, sizeof(timers));
 }
 
 int f_eof(FIL *fp) { return fp->pos >= files[fp->file].size; }

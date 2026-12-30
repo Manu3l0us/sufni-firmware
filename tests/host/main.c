@@ -33,6 +33,7 @@ int main(void) {
     sst_index_tests();
     imu_tests();
     config_tests();
+    recording_tests();
     calibration_storage_tests();
     calibration_flow_tests();
     sst_format_tests();

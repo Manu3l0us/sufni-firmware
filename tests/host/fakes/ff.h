@@ -9,6 +9,8 @@ typedef uint8_t BYTE;
 typedef enum {
     FR_OK = 0,
     FR_DISK_ERR = 1,
+    FR_INT_ERR = 2,
+    FR_NOT_READY = 3,
     FR_NO_FILE = 4,
     FR_NO_PATH = 5,
     FR_DENIED = 7,
@@ -33,6 +35,10 @@ typedef struct {
     int next;
 } DIR;
 
+typedef struct {
+    int unused;
+} FATFS;
+
 #define FA_READ          0x01
 #define FA_WRITE         0x02
 #define FA_OPEN_EXISTING 0x00
@@ -46,6 +52,10 @@ FRESULT f_read(FIL *fp, void *buff, UINT btr, UINT *br);
 FRESULT f_write(FIL *fp, const void *buff, UINT btw, UINT *bw);
 FRESULT f_lseek(FIL *fp, FSIZE_t ofs);
 FRESULT f_sync(FIL *fp);
+FSIZE_t f_tell(FIL *fp);
+FRESULT f_truncate(FIL *fp);
+FRESULT f_mkdir(const char *path);
+FRESULT f_mount(FATFS *fs, const char *path, BYTE now);
 FRESULT f_stat(const char *path, FILINFO *fno);
 FRESULT f_unlink(const char *path);
 FRESULT f_rename(const char *from, const char *to);
