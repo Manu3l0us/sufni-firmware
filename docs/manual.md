@@ -210,6 +210,8 @@ To communicate with the device from a phone or computer - to download recordings
    - **Watch live sensor data.** The app asks which sensors to stream and at what rate. Readings begin flowing as soon as the session starts. If a sensor is unavailable, the device starts the rest and reports which ones it skipped.
 4. To stop the server, **press Right**. The device disconnects from WiFi and returns to the idle screen.
 
+If the display shows `No Wi-Fi` with `Wi-Fi chip broken?`, the WiFi chip on the Pico didn't answer at startup. Turn the device off and on again. Recording still works without it, but the device then always shows the battery symbol, because this chip also detects USB power.
+
 Recording and the network server are mutually exclusive - you cannot start a recording while the server is running, and you cannot bring up the server during a recording. If you want to watch live data while you ride, leave the server running and skip recording for that session.
 
 ## USB Mass Storage mode

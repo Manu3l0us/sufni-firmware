@@ -165,6 +165,7 @@ int main(int argc, char **argv) {
 
     static const char *const subtitles[][3] = {
         {"Set clock", "It stopped. Battery?", "clock-stopped"},
+        {"No Wi-Fi", "Wi-Fi chip broken?", "wifi-chip"},
         {"Measuring", "Hold the bike still", "cal-measuring"}, {"Calibrated", "Saved to the SD card", "cal-saved"},
         {"Not saved", "Card full or loose?", "cal-not-saved"},  {"Failed", "restart to try again", "cal-failed"},
         {"Not saved", "No sensor calibrated", "cal-nothing"},   {"No sensors", "Check the cables", "cal-no-sensors"},

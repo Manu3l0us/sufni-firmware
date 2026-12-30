@@ -302,6 +302,12 @@ static void run_tcp_session(void) {
 
     tcp_session_stop_requested = false;
     session_request.config_snapshot = config;
+    if (!wifi_chip_works()) {
+        display_message_with_subtitle(&disp, "No Wi-Fi", "Wi-Fi chip broken?");
+        sleep_ms(3000);
+        state = IDLE;
+        return;
+    }
     display_message(&disp, "Connecting");
     if (!core1_request_network_session_start(&session_request, &request_generation)) {
         display_message(&disp, "Wi-Fi busy");

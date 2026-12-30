@@ -7,6 +7,12 @@
 #include "hardware_config.h"
 
 void soft_reset(void);
+
+// Starts the Wi-Fi chip and checks that it answers. It also tells whether USB power is connected.
+bool wifi_chip_start(uint32_t country);
+bool wifi_chip_works(void);
+
+// Without a working Wi-Fi chip, this can't be measured and is assumed to be true.
 bool on_battery(void);
 float read_voltage(void);
 bool msc_present(void);

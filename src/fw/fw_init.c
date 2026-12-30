@@ -151,11 +151,15 @@ static void init_config(ssd1306_t *disp) {
 }
 
 static void init_runtime(void) {
-    cyw43_arch_init_with_country(config.country);
-    setup_ntp(config.ntp_server);
+    if (wifi_chip_start(config.country)) {
+        setup_ntp(config.ntp_server);
+        LOG("INIT", "WiFi initialized, country=%d\n", config.country);
+    } else {
+        LOG("INIT", "WiFi chip doesn't answer\n"); // everything else works without it
+    }
     setenv("TZ", config.timezone, 1);
     tzset();
-    LOG("INIT", "WiFi initialized, country=%d, timezone=%s\n", config.country, config.timezone);
+    LOG("INIT", "timezone=%s\n", config.timezone);
 }
 
 static void init_calibration_context(struct calibration_ctx *cal_ctx, ssd1306_t *disp) {
