@@ -351,7 +351,7 @@ Uses the CYW43 WiFi chip on Pico W / Pico 2 W. Supports both STA (station) and A
 
 ### NTP time sync
 
-On WiFi connect, syncs time from a configurable NTP server via SNTP. Updates both the Pico's always-on timer and the external DS3231 RTC. Timezone handling uses POSIX TZ strings loaded from a `zones.csv` file on the SD card.
+On WiFi connect, syncs time from a configurable NTP server via SNTP. Updates the Pico's always-on timer and requests a save to the external DS3231 RTC. Timezone handling uses POSIX TZ strings loaded from a `zones.csv` file on the SD card.
 
 ### TCP server (remote access and live preview)
 
@@ -428,7 +428,7 @@ Result codes: `OK` (0), `INVALID_REQUEST` (-1), `NOT_FOUND` (-2), `BUSY` (-3), `
 
 **Config upload flow**: The client sends `PUT_FILE_BEGIN` with `MGMT_FILE_CONFIG` and the file size, then `PUT_FILE_CHUNK` frames with the raw config data, and finally `PUT_FILE_COMMIT`. The server writes chunks to a staging file (`CONFIG.TMP`), validates the staged config into a snapshot struct, commits it to `CONFIG`, applies the snapshot, and returns `ACTION_RESULT`.
 
-**Time update flow**: `SET_TIME_REQ` calls `set_system_time_utc()`, which updates the always-on timer and the DS3231 RTC.
+**Time update flow**: `SET_TIME_REQ` calls `set_system_time_utc()`, which updates the always-on timer and requests a save to the DS3231 RTC. Core 0 writes the DS3231 between display updates (`src/rtc/clock_save.c`), because both share one bus.
 
 **Mark-uploaded flow**: `GET_FILE_REQ` is read-only — the server never renames on `FILE_END`. After the client has downloaded and validated a root SST, it issues `MARK_SST_UPLOADED_REQ` with the recording's `record_id`. The server moves `xxxxx.SST` to `uploaded/xxxxx.SST` and replies with `ACTION_RESULT`. Any non-root-SST target is impossible to express (no `file_class` field) or collapses to `NOT_FOUND`. This is the only code path that populates `uploaded/`.
 
@@ -495,7 +495,7 @@ When USB is connected at boot, the device enters MSC mode and exposes the SD car
 
 ### PIO I2C
 
-A PIO-based I2C implementation (`src/pio_i2c/`) on PIO0 SM0 is used for the DS3231 RTC and I2C display. This frees up both hardware I2C peripherals for sensors.
+A PIO-based I2C implementation (`src/pio_i2c/`) on PIO0 SM0 is used for the DS3231 RTC and I2C display. It has no lock, so only Core 0 may use it, and never from an interrupt. This frees up both hardware I2C peripherals for sensors.
 
 ### Pin allocation (default)
 

@@ -16,6 +16,8 @@ SRCS := $(wildcard *.c) fakes/fakes.c \
 	$(ROOT)/src/fw/data_acquisition.c \
 	$(ROOT)/src/fw/data_storage.c \
 	$(ROOT)/src/fw/storage_queue.c \
+	$(ROOT)/src/rtc/clock_save.c \
+	$(ROOT)/src/rtc/ds3231.c \
 	$(ROOT)/src/fw/sst.c \
 	$(ROOT)/src/fw/sst_index.c \
 	$(ROOT)/src/fw/calibration_flow.c \

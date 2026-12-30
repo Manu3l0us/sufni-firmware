@@ -6,9 +6,7 @@
 #include "pico/time.h"
 #include <string.h>
 
-#include "../rtc/ds3231.h"
-
-extern struct ds3231 rtc;
+#include "../rtc/clock_save.h"
 
 static volatile uint64_t start_time_us = 0;
 static volatile bool ntp_done = false;
@@ -94,8 +92,8 @@ bool set_system_time_utc(time_t epoch_seconds, uint32_t micros) {
     aon_timer_set_time(&ts);
 #endif
 
-    // Always update the external DS3231 RTC with UTC time
-    ds3231_set_datetime(&rtc, &tm_utc);
+    // This runs on core 1 or in an interrupt, so core 0 has to update the external DS3231.
+    clock_save_request();
 
     start_time_us = (((uint64_t)epoch_seconds * 1000000u) + micros) - time_us_64();
     ntp_done = true;

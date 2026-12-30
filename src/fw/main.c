@@ -25,7 +25,8 @@
 #include "../net/tcpserver.h"
 #include "../net/wifi.h"
 #include "../ntp//ntp.h"
-#include "../rtc//ds3231.h"
+#include "../rtc/clock_save.h"
+#include "../rtc/ds3231.h"
 #include "../sensor/travel/travel_sensor.h"
 #include "../ui/pushbutton.h"
 #include "../util/config.h"
@@ -306,6 +307,7 @@ static void run_tcp_session(void) {
 
     while (state == SERVE_TCP) {
         live_stream_core0_service();
+        clock_save_service(&rtc, rtc_timestamp);
 
         if (core1_read_network_session_status(&session_status) &&
             session_status.request_generation == request_generation) {
@@ -440,7 +442,10 @@ int main() {
 
     state = fw_init(&disp, &rtc, &cal_ctx, &power_state, &button_handlers);
 
-    while (true) { state_handlers[state](); }
+    while (true) {
+        clock_save_service(&rtc, rtc_timestamp);
+        state_handlers[state]();
+    }
 
     return 0;
 }
