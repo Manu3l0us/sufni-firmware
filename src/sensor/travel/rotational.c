@@ -4,6 +4,7 @@
 #include "../../util/i2c_safe.h"
 #include "../fw/hardware_config.h"
 #include "as5600.h"
+#include "pico/error.h"
 #include "pico/time.h"
 #include "travel_sensor.h"
 #include <stdint.h>
@@ -12,9 +13,56 @@
 #define I2C_RECOVERY_PULSE_COUNT 9u
 #define I2C_RECOVERY_DELAY_US    5u
 
+// The as5600 library ignores I2C errors and waits forever on a stuck bus, so everything that runs while riding uses
+// these registers directly.
+#define AS5600_ADDRESS        0x36
+#define AS5600_I2C_TIMEOUT_US 1000u
+#define AS5600_REG_ZPOS       0x01
+#define AS5600_REG_STATUS     0x0b
+#define AS5600_REG_ANGLE      0x0e
+
+#define AS5600_STATUS_MASK      0x38 // magnet too strong, too weak, detected
+#define AS5600_STATUS_MAGNET_OK 0x20
+
 static bool rotational_sensor_recover_bus(struct travel_sensor *sensor) {
     return i2c_recover_bus(sensor->comm.i2c.instance, sensor->comm.i2c.sda_gpio, sensor->comm.i2c.scl_gpio,
                            SENSOR_I2C_BAUDRATE, I2C_RECOVERY_PULSE_COUNT, I2C_RECOVERY_DELAY_US);
+}
+
+static bool rotational_sensor_check_result(struct travel_sensor *sensor, int result, int expected) {
+    if (result == PICO_ERROR_TIMEOUT) {
+        rotational_sensor_recover_bus(sensor);
+    }
+    return result == expected;
+}
+
+static bool rotational_sensor_read_registers(struct travel_sensor *sensor, uint8_t reg, uint8_t *data, size_t size) {
+    i2c_inst_t *i2c = sensor->comm.i2c.instance;
+
+    return rotational_sensor_check_result(
+               sensor, i2c_write_timeout_bounded_us(i2c, AS5600_ADDRESS, &reg, 1, false, AS5600_I2C_TIMEOUT_US), 1) &&
+           rotational_sensor_check_result(
+               sensor, i2c_read_timeout_bounded_us(i2c, AS5600_ADDRESS, data, size, false, AS5600_I2C_TIMEOUT_US),
+               (int)size);
+}
+
+// An encoder that lost power has forgotten its zero position. Write it back one byte per sample, because the encoder
+// needs time between writes.
+static void rotational_sensor_restore_zero(struct travel_sensor *sensor) {
+    uint8_t data[2] = {AS5600_REG_ZPOS, sensor->baseline >> 8};
+
+    if (sensor->zero_writes_pending == 1) {
+        data[0] = AS5600_REG_ZPOS + 1;
+        data[1] = sensor->baseline & 0xff;
+    }
+    if (rotational_sensor_check_result(sensor,
+                                       i2c_write_timeout_bounded_us(sensor->comm.i2c.instance, AS5600_ADDRESS, data, 2,
+                                                                    false, AS5600_I2C_TIMEOUT_US),
+                                       2)) {
+        sensor->zero_writes_pending--;
+    } else {
+        sensor->zero_writes_pending = 2;
+    }
 }
 
 static void rotational_sensor_init(struct travel_sensor *sensor) {
@@ -26,7 +74,10 @@ static void rotational_sensor_init(struct travel_sensor *sensor) {
 }
 
 static bool rotational_sensor_check_availability(struct travel_sensor *sensor) {
-    sensor->available = as5600_connected(sensor->comm.i2c.instance) && as5600_detect_magnet(sensor->comm.i2c.instance);
+    uint8_t status;
+
+    sensor->available = rotational_sensor_read_registers(sensor, AS5600_REG_STATUS, &status, 1) &&
+                        (status & AS5600_STATUS_MASK) == AS5600_STATUS_MAGNET_OK;
     return sensor->available;
 }
 
@@ -35,7 +86,11 @@ static bool rotational_sensor_start(struct travel_sensor *sensor, uint16_t basel
         return false;
     }
 
+    sensor->baseline = baseline;
     sensor->inverted = inverted;
+    sensor->zero_writes_pending = 0;
+    sensor->last_value = 0xffff;
+    sensor->read_errors = 0;
 
     as5600_set_start_position(sensor->comm.i2c.instance, baseline);
     // Power down tha DAC, we don't need it.
@@ -50,20 +105,22 @@ static bool rotational_sensor_start(struct travel_sensor *sensor, uint16_t basel
 }
 
 static uint16_t rotational_sensor_measure(struct travel_sensor *sensor) {
-    uint16_t value = 0xffff;
+    uint8_t data[2];
 
-    if (sensor->available) {
-        value = as5600_get_scaled_angle(sensor->comm.i2c.instance);
-        if (value == 0xffff) {
-            rotational_sensor_recover_bus(sensor);
-            return 0xffff;
-        }
-        if (sensor->inverted) {
-            value = 4096 - value;
-        }
+    if (!sensor->available) {
+        return 0xffff;
+    }
+    if (sensor->zero_writes_pending > 0) {
+        rotational_sensor_restore_zero(sensor);
+        return 0xffff;
+    }
+    if (!rotational_sensor_read_registers(sensor, AS5600_REG_ANGLE, data, sizeof(data))) {
+        sensor->zero_writes_pending = 2;
+        return 0xffff;
     }
 
-    return value;
+    uint16_t value = (uint16_t)((data[0] << 8 | data[1]) & 0x0fff);
+    return sensor->inverted ? (4096 - value) & 0x0fff : value;
 }
 
 static void rotational_sensor_calibrate_expanded(struct travel_sensor *sensor) {

@@ -59,6 +59,7 @@ FRESULT f_mount(FATFS *fs, const char *path, BYTE now);
 FRESULT f_stat(const char *path, FILINFO *fno);
 FRESULT f_unlink(const char *path);
 FRESULT f_rename(const char *from, const char *to);
+int f_eof(FIL *fp);
 FSIZE_t f_size(FIL *fp);
 FRESULT f_opendir(DIR *dp, const char *path);
 FRESULT f_readdir(DIR *dp, FILINFO *fno);

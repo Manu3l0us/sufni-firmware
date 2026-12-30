@@ -143,73 +143,78 @@ static void build_rotation_matrix(float g_sensor[3], float f_sensor[3], struct i
     }
 }
 
-#define CALIBRATION_SAMPLES 100
+#define CALIBRATION_SAMPLES      100
+#define MAX_FAILED_READS         10
+#define MIN_CALIBRATION_TILT_DEG 10.0f
 
-void imu_sensor_calibrate_stationary(struct imu_sensor *imu) {
-    int32_t gyro_sum[3] = {0};
-    int32_t accel_sum[3] = {0};
+// Averages the readings of a sensor that isn't moving. Returns false if too many of them failed.
+static bool average_readings(struct imu_sensor *imu, float average[6]) {
+    int32_t sum[6] = {0};
+    int good = 0;
+
+    for (int i = 0; i < CALIBRATION_SAMPLES; i++) {
+        int16_t raw[6] = {0};
+        if (imu->read_raw) {
+            imu->read_raw(imu, raw);
+        }
+        // The drivers return zeros if reading fails. A working sensor always feels gravity.
+        if (raw[0] != 0 || raw[1] != 0 || raw[2] != 0) {
+            for (int j = 0; j < 6; j++) { sum[j] += raw[j]; }
+            good++;
+        }
+        sleep_ms(10);
+    }
+
+    if (good < CALIBRATION_SAMPLES - MAX_FAILED_READS) {
+        return false;
+    }
+    for (int j = 0; j < 6; j++) { average[j] = sum[j] / (float)good; }
+    return true;
+}
+
+bool imu_sensor_calibrate_stationary(struct imu_sensor *imu) {
+    float average[6];
 
     // Record temperature at start of calibration
     if (imu->read_temperature) {
         imu->calibration.cal_temperature = imu->read_temperature(imu);
     }
 
-    for (int i = 0; i < CALIBRATION_SAMPLES; i++) {
-        int16_t raw[6];
-        if (imu->read_raw) {
-            imu->read_raw(imu, raw);
-        } else {
-            memset(raw, 0, sizeof(raw));
-        }
-        accel_sum[0] += raw[0]; // ax
-        accel_sum[1] += raw[1]; // ay
-        accel_sum[2] += raw[2]; // az
-        gyro_sum[0] += raw[3];  // gx
-        gyro_sum[1] += raw[4];  // gy
-        gyro_sum[2] += raw[5];  // gz
-        sleep_ms(10);
+    if (!average_readings(imu, average)) {
+        return false;
     }
-
-    imu->calibration.gyro_bias[0] = gyro_sum[0] / CALIBRATION_SAMPLES;
-    imu->calibration.gyro_bias[1] = gyro_sum[1] / CALIBRATION_SAMPLES;
-    imu->calibration.gyro_bias[2] = gyro_sum[2] / CALIBRATION_SAMPLES;
-
-    // Store gravity vector (will be normalized later)
-    imu->g_sensor[0] = accel_sum[0] / (float)CALIBRATION_SAMPLES;
-    imu->g_sensor[1] = accel_sum[1] / (float)CALIBRATION_SAMPLES;
-    imu->g_sensor[2] = accel_sum[2] / (float)CALIBRATION_SAMPLES;
+    for (int i = 0; i < 3; i++) {
+        imu->g_sensor[i] = average[i]; // gravity vector, will be normalized later
+        imu->calibration.gyro_bias[i] = (int16_t)average[3 + i];
+    }
+    return true;
 }
 
-void imu_sensor_calibrate_tilted(struct imu_sensor *imu) {
-    // Sample gravity while bike is tilted front-up
-    int32_t accel_sum[3] = {0};
+static float angle_between_deg(float *a, float *b) {
+    float cross[3];
+    cross_product(a, b, cross);
+    return atan2f(sqrtf(dot_product(cross, cross)), dot_product(a, b)) * 180.0f / (float)M_PI;
+}
 
-    for (int i = 0; i < CALIBRATION_SAMPLES; i++) {
-        int16_t raw[6];
-        if (imu->read_raw) {
-            imu->read_raw(imu, raw);
-        } else {
-            memset(raw, 0, sizeof(raw));
-        }
-        accel_sum[0] += raw[0];
-        accel_sum[1] += raw[1];
-        accel_sum[2] += raw[2];
-        sleep_ms(10);
+enum imu_tilt_result imu_sensor_calibrate_tilted(struct imu_sensor *imu) {
+    // Sample gravity while bike is tilted front-up
+    float tilted[6];
+    if (!average_readings(imu, tilted)) {
+        return IMU_TILT_READ_FAILED;
     }
 
-    float g_tilted[3];
-    g_tilted[0] = accel_sum[0] / (float)CALIBRATION_SAMPLES;
-    g_tilted[1] = accel_sum[1] / (float)CALIBRATION_SAMPLES;
-    g_tilted[2] = accel_sum[2] / (float)CALIBRATION_SAMPLES;
+    // Without a clear tilt, the forward direction would be calculated from noise.
+    if (angle_between_deg(imu->g_sensor, tilted) < MIN_CALIBRATION_TILT_DEG) {
+        return IMU_TILT_TOO_SMALL;
+    }
 
     // When front is up, accelerometer reaction tilts forward
     // Difference (tilted - level) points forward
     float f_sensor[3];
-    f_sensor[0] = g_tilted[0] - imu->g_sensor[0];
-    f_sensor[1] = g_tilted[1] - imu->g_sensor[1];
-    f_sensor[2] = g_tilted[2] - imu->g_sensor[2];
+    for (int i = 0; i < 3; i++) { f_sensor[i] = tilted[i] - imu->g_sensor[i]; }
 
     build_rotation_matrix(imu->g_sensor, f_sensor, &imu->calibration.rotation);
+    return IMU_TILT_OK;
 }
 
 #define LEVEL_THRESHOLD_DEG      5.0f

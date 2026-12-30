@@ -8,6 +8,7 @@
 
 enum imu_type {
     IMU_TYPE_LSM6DSO,
+    IMU_TYPE_LSM6DS3, // detected by the LSM6DSO driver
     IMU_TYPE_MPU6050,
 };
 
@@ -111,13 +112,20 @@ bool imu_sensor_available(struct imu_sensor *imu);
 // Phase 1 calibration: Call while bike is stationary and level
 // - Determines gyro bias (averages samples)
 // - Records gravity vector for orientation calibration
-void imu_sensor_calibrate_stationary(struct imu_sensor *imu);
+// Returns: false if the sensor can't be read
+bool imu_sensor_calibrate_stationary(struct imu_sensor *imu);
+
+enum imu_tilt_result {
+    IMU_TILT_OK,
+    IMU_TILT_READ_FAILED,
+    IMU_TILT_TOO_SMALL,
+};
 
 // Phase 2 calibration: Call while bike is tilted front-up (on rear tire)
 // - Samples gravity while tilted
 // - Computes forward direction from gravity shift
-// - Builds rotation matrix
-void imu_sensor_calibrate_tilted(struct imu_sensor *imu);
+// - Builds rotation matrix, or leaves it unchanged if this fails
+enum imu_tilt_result imu_sensor_calibrate_tilted(struct imu_sensor *imu);
 
 // Read calibrated values (bias subtracted, rotated to bike frame)
 // Temperature compensated, if supported by sensor.

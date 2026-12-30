@@ -292,7 +292,7 @@ Interface: `struct imu_sensor` with `init`, `check_availability`, `read_raw`, `r
 | Implementation | File        | Comm       |
 | -------------- | ----------- | ---------- |
 | MPU6050        | `mpu6050.c` | I2C only   |
-| LSM6DSO        | `lsm6dso.c` | I2C or SPI |
+| LSM6DSO, LSM6DS3 | `lsm6dso.c` | I2C or SPI |
 
 Up to 3 IMU positions: **Frame** (on bike frame), **Fork** (on fork lowers), **Rear** (on rear triangle). Each position's chip and protocol are selected independently via cmake variables.
 
@@ -325,12 +325,14 @@ Stored calibration is reapplied both when starting a recording session and when 
 
 ### Calibration flow
 
-Triggered on boot if the `CALIBRATION` file is missing or left button is held:
+Triggered on boot if the `CALIBRATION` file is missing or incomplete, or left button is held:
 
 1. **Travel expanded**: User extends suspension fully. Records AS5600 zero position / ADC baseline.
-2. **Travel compressed**: User compresses suspension fully. Determines rotation direction (inverted flag). Saves travel calibration (creates `CALIBRATION` file).
+2. **Travel compressed**: User compresses suspension fully. Determines rotation direction (inverted flag). A failed sensor can be retried or skipped; a skipped one is stored with baseline `0xFFFF` and not recorded.
 3. **IMU stationary**: Bike level on ground. Averages 100 samples for gyro bias and gravity vector. Records temperature.
-4. **IMU tilted**: Bike tilted front-up (on rear tire). Computes forward direction from gravity shift. Builds rotation matrix. Appends IMU calibration to file.
+4. **IMU tilted**: Bike tilted front-up (on rear tire). Computes forward direction from gravity shift. Builds rotation matrix.
+
+The complete result is then written to `CALIB.TMP` and renamed to `CALIBRATION`, so a failed attempt keeps the previous file.
 
 ### Storage format
 
@@ -360,7 +362,7 @@ The server uses a pluggable protocol handler architecture. On each new connectio
 - **Management protocol**: a framed request/response protocol for file management, config upload, and time synchronization. Selected when the first 4 bytes match `MANAGEMENT_PROTOCOL_MAGIC` (`0x544D474D`).
 - **Live preview protocol**: a framed binary protocol for real-time sensor streaming. Selected when the first 4 bytes match `LIVE_PROTOCOL_MAGIC` (`0x4556494C`).
 
-If no magic matches after 4 bytes, the connection is rejected. Only one client is supported at a time.
+If no magic matches after 4 bytes, the connection is rejected. Only one client is supported at a time. A client that has not answered for about 30 s is dropped (TCP keepalive).
 
 Each protocol registers a `struct tcpserver_protocol_ops` with function pointers for `can_accept`, `on_accept`, `on_disconnect`, `detect`, `process_rx`, `service`, and `needs_service`. The TCP server core (`tcpserver.c`) handles connection lifecycle, buffering, and dispatch without knowing protocol internals.
 
@@ -531,6 +533,7 @@ The firmware supports many hardware configurations via cmake cache variables. `g
 | `IMU_FRAME`        | `NONE`, `MPU6050`, `LSM6DSO` | Frame IMU chip                                   |
 | `IMU_FORK`         | `NONE`, `MPU6050`, `LSM6DSO` | Fork IMU chip                                    |
 | `IMU_REAR`         | `NONE`, `MPU6050`, `LSM6DSO` | Rear IMU chip                                    |
+| `IMU_FRAME_ADDRESS`, `IMU_FORK_ADDRESS`, `IMU_REAR_ADDRESS` | e.g. `0x6A` | I2C address, if it isn't the default (`0x6B` for LSM6DSO/LSM6DS3, `0x68` for MPU6050) |
 | `IMU_*_PROTO`      | `I2C`, `SPI`                 | IMU communication protocol (per position)        |
 | `USB_UART_DEBUG`   | `ON`/`OFF`                   | Swap MSC for USB serial debug output             |
 | `CMAKE_BUILD_TYPE` | `Release`, `Debug`           | Debug enables printf logging                     |
@@ -543,7 +546,7 @@ The firmware supports many hardware configurations via cmake cache variables. `g
 | pico-as5600                      | `external/` | AS5600 rotary encoder driver                                  |
 | pico-ssd1306                     | `external/` | SSD1306 OLED display driver (I2C and SPI)                     |
 | lwgps                            | `external/` | Lightweight GPS NMEA parser (forked for Quectel PQTM support) |
-| Pico SDK 2.2.0                   | System      | RP2040/RP2350 HAL, WiFi, lwIP, TinyUSB                        |
+| Pico SDK 2.3.1                   | System      | RP2040/RP2350 HAL, WiFi, lwIP, TinyUSB                        |
 | Pico Extras                      | System      | Sleep, AON timer                                              |
 
 ## SD card filesystem layout
@@ -569,7 +572,7 @@ The `CONFIG` file is a plain-text `key=value` file (one entry per line, `=` deli
 
 | Key                  | Default          | Max size  | Description                                                                   |
 | -------------------- | ---------------- | --------- | ----------------------------------------------------------------------------- |
-| `WIFI_MODE`          | `STA`            | enum      | WiFi mode: `STA` (join existing network) or `AP` (create access point)        |
+| `WIFI_MODE`          | `AP`             | enum      | WiFi mode: `STA` (join existing network) or `AP` (create access point)        |
 | `STA_SSID`           | `sst`            | 33 bytes  | SSID for station mode (also accepted as `SSID` for backwards compatibility)   |
 | `STA_PSK`            | `changemeplease` | 64 bytes  | Password for station mode (also accepted as `PSK`)                            |
 | `AP_SSID`            | `SufniDAQ`       | 33 bytes  | SSID when in AP mode                                                          |
@@ -577,11 +580,11 @@ The `CONFIG` file is a plain-text `key=value` file (one entry per line, `=` deli
 | `NTP_SERVER`         | `pool.ntp.org`   | 264 bytes | NTP server hostname for time sync                                             |
 | `COUNTRY`            | `HU`             | uint32    | 2-letter country code for WiFi regulatory domain (maps to `CYW43_COUNTRY()`)  |
 | `TIMEZONE`           | `UTC0`           | 100 bytes | POSIX TZ string, or a timezone name looked up from `zones.csv` on the SD card |
-| `TRAVEL_SAMPLE_RATE` | `200`            | uint16    | Travel sensor sampling rate in Hz (must be > 0)                               |
-| `IMU_SAMPLE_RATE`    | `200`            | uint16    | IMU sampling rate in Hz (must be > 0)                                         |
-| `GPS_SAMPLE_RATE`    | `3`              | uint16    | GPS fix output rate in Hz (must be > 0)                                       |
+| `TRAVEL_SAMPLE_RATE` | `200`            | uint16    | Travel sensor sampling rate in Hz (1-1000)                                    |
+| `IMU_SAMPLE_RATE`    | `200`            | uint16    | IMU sampling rate in Hz (1-1000)                                              |
+| `GPS_SAMPLE_RATE`    | `3`              | uint16    | GPS fix output rate in Hz (1-10)                                              |
 | `TEMPERATURE_PERIOD` | `30`             | uint16    | Temperature recording period in seconds (must be > 0) |
 
-Validation rules: in STA mode both `STA_SSID` and `STA_PSK` must be non-empty; in AP mode `AP_SSID` must be non-empty and `AP_PSK` must be at least 8 characters. Sample rate and period keys must parse as non-zero uint16 values. If parsing or validation fails, the file is rejected and defaults are used.
+Validation rules: in STA mode both `STA_SSID` and `STA_PSK` must be non-empty; in AP mode `AP_SSID` must be non-empty and `AP_PSK` must be at least 8 characters. Sample rate and period keys must be plain numbers in their valid range. If parsing or validation fails, the file is rejected: at boot the device stops with `CONF ERR`, and an upload is refused. Only the first `=` in a line separates key and value.
 
 The `TIMEZONE` value is first checked against the `zones.csv` lookup table (format: `Name,"POSIX TZ string"` per line). If a match is found, the resolved POSIX string is used; otherwise the raw value is passed directly to `setenv("TZ", ...)`. This allows either a human-readable timezone name (e.g. `Europe/Budapest`) or a raw POSIX TZ string (e.g. `CET-1CEST,M3.5.0,M10.5.0/3`).

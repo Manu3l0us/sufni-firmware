@@ -97,7 +97,10 @@ static struct imu_sensor new_lsm6dso(void) {
                              .calibration = IMU_CALIBRATION_DEFAULT,
                              .init = lsm6dso_init,
                              .check_availability = lsm6dso_check_availability,
-                             .read_raw = lsm6dso_read_raw};
+                             .read_raw = lsm6dso_read_raw,
+                             .temperature_celsius = lsm6dso_temperature_celsius,
+                             .temp_scale = LSM6DSO_TEMP_SCALE,
+                             .temp_offset = LSM6DSO_TEMP_OFFSET};
     CHECK(imu_sensor_init(&imu));
     return imu;
 }
@@ -136,6 +139,28 @@ static void lsm6dso_hits_stop_at_full_scale(void) {
     CHECK_NEAR(g[0], 8, 0.01);
 }
 
+static void set_temperature(int16_t raw) { memcpy(&fake_lsm6dso.regs[0x20], &raw, 2); }
+
+static void lsm6ds3_is_detected(void) {
+    struct imu_sensor imu = new_lsm6dso();
+    float g[3];
+    set_temperature(256);
+    CHECK_NEAR(imu_sensor_get_temperature_celsius(&imu), 26, 0.01);
+    CHECK_INT(fake_i2c_baudrate[0], 1000000);
+
+    fake_lsm6dso.id = 0x69;
+    imu = new_lsm6dso();
+    set_temperature(-32);
+    CHECK_NEAR(imu_sensor_get_temperature_celsius(&imu), 23, 0.01);
+    CHECK_INT(fake_i2c_baudrate[0], 400000);
+    fake_lsm6dso.accel_g[2] = 1;
+    read_g(&imu, g);
+    CHECK_NEAR(g[2], 1, 0.001);
+
+    fake_lsm6dso.id = 0x33; // some other chip
+    CHECK(!imu_sensor_init(&imu));
+}
+
 void imu_tests(void) {
     RUN(uncalibrated_values_pass_through);
     RUN(bias_and_temperature_are_compensated);
@@ -143,4 +168,5 @@ void imu_tests(void) {
     RUN(large_hits_are_clamped);
     RUN(lsm6dso_reads_one_g_at_rest);
     RUN(lsm6dso_hits_stop_at_full_scale);
+    RUN(lsm6ds3_is_detected);
 }

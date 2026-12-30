@@ -100,6 +100,10 @@ static void trailing_text_is_rejected(void) {
 static void impossible_sample_rate_is_rejected(void) {
     struct config cfg;
     CHECK(!load("TRAVEL_SAMPLE_RATE=65000\n", &cfg));
+    CHECK(!load("TRAVEL_SAMPLE_RATE=1001\n", &cfg));
+    CHECK(!load("IMU_SAMPLE_RATE=1001\n", &cfg));
+    CHECK(!load("GPS_SAMPLE_RATE=11\n", &cfg));
+    CHECK(load("TRAVEL_SAMPLE_RATE=1000\nIMU_SAMPLE_RATE=1000\nGPS_SAMPLE_RATE=10\nTEMPERATURE_PERIOD=65535\n", &cfg));
 }
 
 void config_tests(void) {
@@ -110,7 +114,7 @@ void config_tests(void) {
     RUN(invalid_values_are_rejected);
     RUN(missing_file_is_created_with_defaults);
     RUN(uploaded_config_replaces_old_one);
-    KNOWN_ISSUE(15, password_may_contain_equals);
-    KNOWN_ISSUE(15, trailing_text_is_rejected);
-    KNOWN_ISSUE(15, impossible_sample_rate_is_rejected);
+    RUN(password_may_contain_equals);
+    RUN(trailing_text_is_rejected);
+    RUN(impossible_sample_rate_is_rejected);
 }

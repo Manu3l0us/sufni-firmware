@@ -11,6 +11,12 @@
 
 #define CONFIG_FILE_NAME            "CONFIG"
 #define CONFIG_DEFAULT_COUNTRY_CODE "HU"
+
+// Highest rates accepted from CONFIG. Every sample needs several I2C transfers on a shared bus.
+#define MAX_TRAVEL_SAMPLE_RATE 1000
+#define MAX_IMU_SAMPLE_RATE    1000
+#define MAX_GPS_SAMPLE_RATE    10
+
 #define CONFIG_DEFAULT_INITIALIZER                                                                                     \
     {                                                                                                                  \
         .wifi_mode = WIFI_MODE_AP,                                                                                    \
@@ -95,10 +101,10 @@ static bool parse_country_value(struct config *cfg, const char *value) {
     return true;
 }
 
-static bool parse_nonzero_uint16_value(uint16_t *out, const char *value) {
+static bool parse_number(uint16_t *out, const char *value, uint16_t max) {
     char *end = NULL;
     unsigned long parsed = strtoul(value, &end, 10);
-    if (end == value || parsed == 0 || parsed > UINT16_MAX) {
+    if (end == value || *end != 0 || parsed == 0 || parsed > max) {
         return false;
     }
     *out = (uint16_t)parsed;
@@ -193,15 +199,16 @@ bool config_load_file(const char *path, struct config *out) {
 
     char line[300];
     while (f_gets(line, 300, &config_fil) != NULL) {
-        char *key = strtok(line, "=");
-        char *value = strtok(NULL, "=");
+        char *separator = strchr(line, '=');
 
-        if (key == NULL || value == NULL) {
+        if (separator == NULL) {
             continue;
         }
 
-        key = trim_config_token(key);
-        value = trim_config_token(value);
+        // Only the first '=' separates key and value, because passwords may contain more.
+        *separator = 0;
+        char *key = trim_config_token(line);
+        char *value = trim_config_token(separator + 1);
 
         if (strcmp(key, "WIFI_MODE") == 0) {
             parse_ok = parse_wifi_mode_value(&parsed, value) && parse_ok;
@@ -220,13 +227,13 @@ bool config_load_file(const char *path, struct config *out) {
         } else if (strcmp(key, "TIMEZONE") == 0) {
             resolve_timezone_string(&parsed, value);
         } else if (strcmp(key, "TRAVEL_SAMPLE_RATE") == 0) {
-            parse_ok = parse_nonzero_uint16_value(&parsed.travel_sample_rate, value) && parse_ok;
+            parse_ok = parse_number(&parsed.travel_sample_rate, value, MAX_TRAVEL_SAMPLE_RATE) && parse_ok;
         } else if (strcmp(key, "IMU_SAMPLE_RATE") == 0) {
-            parse_ok = parse_nonzero_uint16_value(&parsed.imu_sample_rate, value) && parse_ok;
+            parse_ok = parse_number(&parsed.imu_sample_rate, value, MAX_IMU_SAMPLE_RATE) && parse_ok;
         } else if (strcmp(key, "GPS_SAMPLE_RATE") == 0) {
-            parse_ok = parse_nonzero_uint16_value(&parsed.gps_sample_rate, value) && parse_ok;
+            parse_ok = parse_number(&parsed.gps_sample_rate, value, MAX_GPS_SAMPLE_RATE) && parse_ok;
         } else if (strcmp(key, "TEMPERATURE_PERIOD") == 0) {
-            parse_ok = parse_nonzero_uint16_value(&parsed.temperature_period_seconds, value) && parse_ok;
+            parse_ok = parse_number(&parsed.temperature_period_seconds, value, UINT16_MAX) && parse_ok;
         }
     }
 

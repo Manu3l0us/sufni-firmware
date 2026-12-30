@@ -136,6 +136,13 @@ if(${SHOCK_LINEAR})
 endif()
 
 # Frame IMU
+# Only needed if the address pin of an IMU differs from the default.
+foreach(location FRAME FORK REAR)
+    if(IMU_${location}_ADDRESS)
+        target_compile_definitions(sufni-suspension-telemetry PUBLIC IMU_${location}_ADDRESS=${IMU_${location}_ADDRESS})
+    endif()
+endforeach()
+
 if(IMU_FRAME STREQUAL "LSM6DSO")
     target_compile_definitions(sufni-suspension-telemetry PUBLIC IMU_FRAME=IMU_LSM6DSO)
 elseif(IMU_FRAME STREQUAL "MPU6050")

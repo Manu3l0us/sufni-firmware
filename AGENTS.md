@@ -1,6 +1,6 @@
 # Sufni Suspension Telemetry - Firmware
 
-Pico W / Pico 2 W firmware for an MTB suspension telemetry DAQ. C11, Pico SDK 2.2.0, CMake build
+Pico W / Pico 2 W firmware for an MTB suspension telemetry DAQ. C11, Pico SDK 2.3.1, CMake build
 system. Open source under MIT.
 
 Use this file as a quick onboarding guide. For deep detail, read [ARCHITECTURE.md](ARCHITECTURE.md).

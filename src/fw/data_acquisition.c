@@ -757,8 +757,8 @@ static bool travel_cb(repeating_timer_t *rt) {
         }
     }
 
-    fork_angle = fork_sensor.measure(&fork_sensor);
-    shock_angle = shock_sensor.measure(&shock_sensor);
+    fork_angle = travel_sensor_sample(&fork_sensor);
+    shock_angle = travel_sensor_sample(&shock_sensor);
 
     critical_section_enter_blocking(&recording_buffer_lock);
     if (active_travel_buffer == NULL || travel_count >= BUFFER_SIZE) {

@@ -84,6 +84,9 @@ int fake_active_timers(void) {
 }
 
 void (*fake_on_press)(int press);
+bool fake_press_right;
+bool fake_buttons_idle;
+static bool right_pressed;
 static int button_reads;
 
 void gpio_init(uint gpio) { (void)gpio; }
@@ -94,6 +97,13 @@ void gpio_put(uint gpio, bool value) { (void)gpio, (void)value; }
 
 // Pins are active low. Reads of the left button alternate: released, pressed, released, pressed, ...
 bool gpio_get(uint gpio) {
+    if (fake_buttons_idle) {
+        return true;
+    }
+    if (gpio == BUTTON_RIGHT) {
+        right_pressed = !right_pressed && fake_press_right;
+        return !right_pressed;
+    }
     if (gpio != BUTTON_LEFT) {
         return true;
     }
@@ -150,7 +160,7 @@ struct fake_lsm6dso fake_lsm6dso;
 
 static uint8_t lsm6dso_reg(uint8_t reg) {
     if (reg == 0x0f) {
-        return 0x6c;
+        return fake_lsm6dso.id;
     }
     if (reg >= 0x28 && reg <= 0x2d) {
         // Counts per g for the FS_XL bits of CTRL1_XL: 2, 16, 4 and 8 g
@@ -191,14 +201,22 @@ int spi_read_blocking(spi_inst_t *spi, uint8_t repeated_tx_data, uint8_t *dst, s
     abort();
 }
 
-uint i2c_init(i2c_inst_t *i2c, uint baudrate) {
-    (void)i2c;
-    return baudrate;
+uint fake_i2c_baudrate[2];
+
+uint i2c_set_baudrate(i2c_inst_t *i2c, uint baudrate) { return fake_i2c_baudrate[i2c->index] = baudrate; }
+uint i2c_init(i2c_inst_t *i2c, uint baudrate) { return i2c_set_baudrate(i2c, baudrate); }
+
+static void check_not_stuck(const struct fake_as5600 *dev) {
+    if (dev->stuck) {
+        fprintf(stderr, "a blocking I2C call would freeze the device\n");
+        abort();
+    }
 }
 
 int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop) {
     struct fake_as5600 *dev = &fake_as5600[i2c->index];
     (void)nostop;
+    check_not_stuck(dev);
     if (i2c == i2c0 && addr == 0x6b && len > 0) {
         return lsm6dso_transfer(src, NULL, len);
     }
@@ -213,6 +231,7 @@ int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t
 int i2c_read_blocking(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop) {
     struct fake_as5600 *dev = &fake_as5600[i2c->index];
     (void)nostop;
+    check_not_stuck(dev);
     if (i2c == i2c0 && addr == 0x6b) {
         return lsm6dso_transfer(NULL, dst, len);
     }
@@ -226,17 +245,25 @@ int i2c_read_blocking(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, b
 int i2c_write_timeout_bounded_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop,
                                  uint timeout_us) {
     (void)timeout_us;
+    if (fake_as5600[i2c->index].stuck) {
+        return PICO_ERROR_TIMEOUT;
+    }
     return i2c_write_blocking(i2c, addr, src, len, nostop);
 }
 
 int i2c_read_timeout_bounded_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop,
                                 uint timeout_us) {
     (void)timeout_us;
+    if (fake_as5600[i2c->index].stuck) {
+        return PICO_ERROR_TIMEOUT;
+    }
     return i2c_read_blocking(i2c, addr, dst, len, nostop);
 }
 
 bool i2c_recover_bus(i2c_inst_t *i2c, uint sda_gpio, uint scl_gpio, uint baudrate, uint pulse_count, uint delay_us) {
     (void)sda_gpio, (void)scl_gpio, (void)baudrate, (void)pulse_count, (void)delay_us;
+    fake_as5600[i2c->index].recoveries++;
+    fake_as5600[i2c->index].stuck = false;
     return fake_as5600[i2c->index].connected;
 }
 
@@ -575,6 +602,7 @@ void fakes_reset(void) {
     now_us = 1;
     button_reads = 0;
     fake_on_press = NULL;
+    fake_press_right = right_pressed = fake_buttons_idle = false;
     adc_input = 0;
     memset(fake_adc, 0, sizeof(fake_adc));
     fake_adc_noise = 0;
@@ -583,6 +611,7 @@ void fakes_reset(void) {
     for (int i = 0; i < 2; i++) { fake_as5600[i].connected = fake_as5600[i].magnet = true; }
     memset(&fake_lsm6dso, 0, sizeof(fake_lsm6dso));
     fake_lsm6dso.connected = true;
+    fake_lsm6dso.id = 0x6c;
     display_log[0] = 0;
     memset(files, 0, sizeof(files));
     fake_disk_space_left = -1;
@@ -591,3 +620,5 @@ void fakes_reset(void) {
     sd_card.state.m_Status = 0;
     memset(timers, 0, sizeof(timers));
 }
+
+int f_eof(FIL *fp) { return fp->pos >= files[fp->file].size; }

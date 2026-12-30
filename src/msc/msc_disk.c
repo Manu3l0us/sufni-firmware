@@ -35,6 +35,23 @@ static const uint16_t BLOCK_SIZE = 512; // hardcoded in FatFs_SPI/sd_driver/sd_c
 static sd_card_t *sd = NULL;
 static bool ejected = false;
 
+// Starts the card on first use. Tries again on every call until it works.
+static bool card_ready(void) {
+    if (sd != NULL) {
+        return true;
+    }
+    if (!sd_init_driver()) {
+        return false;
+    }
+
+    sd_card_t *card = sd_get_by_num(0);
+    if (card == NULL || (card->init(card) & (STA_NOINIT | STA_NODISK))) {
+        return false;
+    }
+    sd = card;
+    return true;
+}
+
 // Invoked when received SCSI_CMD_INQUIRY
 // Application fill vendor id, product id and revision with string up to 8, 16, 4 characters respectively
 void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8], uint8_t product_id[16], uint8_t product_rev[4]) {
@@ -54,7 +71,7 @@ void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8], uint8_t product_id[16
 bool tud_msc_test_unit_ready_cb(uint8_t lun) {
     (void)lun;
 
-    if (ejected) {
+    if (ejected || !card_ready()) {
         tud_msc_set_sense(lun, SCSI_SENSE_NOT_READY, 0x3a, 0x00);
         return false;
     }
@@ -67,12 +84,8 @@ bool tud_msc_test_unit_ready_cb(uint8_t lun) {
 void tud_msc_capacity_cb(uint8_t lun, uint32_t *block_count, uint16_t *block_size) {
     (void)lun;
 
-    if (sd == NULL) {
-        sd_init_driver();
-        sd = sd_get_by_num(0);
-        sd->init(sd);
-    }
-    *block_count = sd->get_num_sectors(sd);
+    // TinyUSB reports "not ready" to the computer if the count is 0.
+    *block_count = card_ready() ? sd->get_num_sectors(sd) : 0;
     *block_size = BLOCK_SIZE;
 }
 
@@ -85,13 +98,7 @@ bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition, bool start, boo
 
     if (load_eject) {
         if (start) {
-            if (sd == NULL) {
-                sd_init_driver();
-                sd = sd_get_by_num(0);
-                return sd->init(sd);
-            } else {
-                return true;
-            }
+            return card_ready();
         } else {
             // unload disk storage
             // XXX: not sure if this needs more handling...
@@ -118,10 +125,14 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
     (void)lun;
     (void)offset; // ignored because CFG_TUD_MSC_EP_BUFSIZE == BLOCK_SIZE
 
+    if (!card_ready()) {
+        return -1;
+    }
+
     uint32_t block_count = bufsize / BLOCK_SIZE;
     int status = sd->read_blocks(sd, buffer, lba, block_count);
     if (status != SD_BLOCK_DEVICE_ERROR_NONE) {
-        return status;
+        return -1; // SD error codes are positive, which TinyUSB would take as a byte count
     }
 
     // XXX: Not sure if this is necessary. Can bufsize not be a multiple of block size?
@@ -130,7 +141,7 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
         uint8_t block[BLOCK_SIZE];
         status = sd->read_blocks(sd, block, lba + block_count, 1);
         if (status != SD_BLOCK_DEVICE_ERROR_NONE) {
-            return status;
+            return -1; // SD error codes are positive, which TinyUSB would take as a byte count
         } else {
             memcpy(buffer + (bufsize - remainder), block, remainder);
         }
@@ -158,10 +169,14 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
     (void)lun;
     (void)offset; // ignored because CFG_TUD_MSC_EP_BUFSIZE == BLOCK_SIZE
 
+    if (!card_ready()) {
+        return -1;
+    }
+
     uint32_t block_count = bufsize / BLOCK_SIZE;
     int status = sd->write_blocks(sd, buffer, lba, block_count);
     if (status != SD_BLOCK_DEVICE_ERROR_NONE) {
-        return status;
+        return -1; // SD error codes are positive, which TinyUSB would take as a byte count
     }
 
     return bufsize;
