@@ -34,7 +34,7 @@ bool ds3231_get_datetime(struct ds3231 *d, struct tm *tm) {
     return true;
 }
 
-void ds3231_set_datetime(struct ds3231 *d, const struct tm *tm) {
+bool ds3231_set_datetime(struct ds3231 *d, const struct tm *tm) {
     uint8_t buf[8];
     buf[0] = 0; // register
     buf[1] = to_bcd(tm->tm_sec);
@@ -45,5 +45,5 @@ void ds3231_set_datetime(struct ds3231 *d, const struct tm *tm) {
     buf[6] = to_bcd(tm->tm_mon + 1);
     buf[7] = to_bcd((tm->tm_year + 1900) - 2000);
 
-    (*d->i2c_write)(d->pio, d->sm, 0x68, buf, sizeof(buf));
+    return (*d->i2c_write)(d->pio, d->sm, 0x68, buf, sizeof(buf)) >= 0;
 }

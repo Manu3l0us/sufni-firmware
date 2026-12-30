@@ -60,6 +60,7 @@ add_executable(sufni-suspension-telemetry
     src/net/management_protocol.c
     src/ntp/ntp.c
     src/pio_i2c/pio_i2c.c
+    src/rtc/clock_save.c
     src/rtc/ds3231.c
     src/ui/pushbutton.c
     src/util/config.c
