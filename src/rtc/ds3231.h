@@ -23,4 +23,11 @@ bool ds3231_get_datetime(struct ds3231 *d, struct tm *tm);
 
 bool ds3231_set_datetime(struct ds3231 *d, const struct tm *tm);
 
+// The clock remembers if it has stopped, usually because of an empty or missing battery. Its time can't be trusted then.
+// Returns false if the clock doesn't answer.
+bool ds3231_has_stopped(struct ds3231 *d);
+
+// Call after setting the time.
+bool ds3231_clear_stopped(struct ds3231 *d);
+
 #endif // _DS3231_H

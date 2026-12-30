@@ -185,6 +185,16 @@ static void register_buttons(const struct fw_button_handlers *button_handlers) {
     create_button(BUTTON_RIGHT, NULL, button_handlers->on_right_press, button_handlers->on_right_longpress);
 }
 
+static void warn_if_clock_stopped(ssd1306_t *disp, struct ds3231 *rtc) {
+    if (!ds3231_has_stopped(rtc)) {
+        return;
+    }
+    LOG("DS3231", "The clock has stopped since it was last set\n");
+    display_message_with_subtitle(disp, "Set clock", "It stopped. Battery?");
+    absolute_time_t end = make_timeout_time_ms(3000);
+    while (!time_reached(end) && !msc_present()) {} // a connected computer needs an answer
+}
+
 enum state fw_init(ssd1306_t *disp, struct ds3231 *rtc, struct calibration_ctx *cal_ctx,
                    struct fw_power_state *power_state, const struct fw_button_handlers *button_handlers) {
     init_board_io();
@@ -224,6 +234,7 @@ enum state fw_init(ssd1306_t *disp, struct ds3231 *rtc, struct calibration_ctx *
 
     init_calibration_context(cal_ctx, disp);
     run_calibration(cal_ctx);
+    warn_if_clock_stopped(disp, rtc);
     register_buttons(button_handlers);
     log_pre_core1_flush();
     multicore_launch_core1(&core1_worker_main);
