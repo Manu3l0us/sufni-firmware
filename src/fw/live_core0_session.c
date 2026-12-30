@@ -173,12 +173,14 @@ static int live_begin_gps_slot(uint64_t now_us) {
 }
 #endif
 
+// The timers can already fire while the session is still being set up. Returning false would stop them for the whole
+// session. live_stream_core0_stop() cancels them.
 static bool live_travel_cb(repeating_timer_t *timer) {
     uint64_t now_us = time_us_64();
     struct live_travel_slot *slot;
 
     if (!live_runtime.active || !live_runtime.travel_enabled) {
-        return false;
+        return true;
     }
 
     live_watchdog_diag_mark_core0(LIVE_WATCHDOG_CORE0_MARKER_TRAVEL_CB);
@@ -225,7 +227,7 @@ static bool live_imu_cb(repeating_timer_t *timer) {
     int16_t ax, ay, az, gx, gy, gz;
 
     if (!live_runtime.active || !live_runtime.imu_enabled) {
-        return false;
+        return true;
     }
 
     live_watchdog_diag_mark_core0(LIVE_WATCHDOG_CORE0_MARKER_IMU_CB);
@@ -276,7 +278,7 @@ static bool live_imu_cb(repeating_timer_t *timer) {
 #if HAS_GPS
 static bool live_gps_timer_cb(repeating_timer_t *timer) {
     if (!live_runtime.active || !live_runtime.gps_enabled) {
-        return false;
+        return true;
     }
 
     live_watchdog_diag_mark_core0(LIVE_WATCHDOG_CORE0_MARKER_GPS_TIMER_CB);
