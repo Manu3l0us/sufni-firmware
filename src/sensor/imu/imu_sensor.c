@@ -22,6 +22,7 @@ void imu_sensor_start(struct imu_sensor *imu, uint16_t sample_rate) {
     imu->sample_rate = sample_rate;
     imu->read_errors = 0;
     imu->settings_pending = 0;
+    imu->identical_readings = 0;
     imu->temperature_wait = 0;
     imu->temperature_diff = 0.0f;
     memset(imu->last_values, 0, sizeof(imu->last_values));
@@ -31,6 +32,8 @@ void imu_sensor_start(struct imu_sensor *imu, uint16_t sample_rate) {
         for (uint8_t i = 0; i < imu->settings_count; i++) { imu->write_setting(imu, imu->settings[i]); }
     }
 }
+
+#define MAX_IDENTICAL_READINGS 10
 
 static bool all_equal(const int16_t values[3], int16_t expected) {
     return values[0] == expected && values[1] == expected && values[2] == expected;
@@ -45,6 +48,17 @@ static bool read_valid_raw(struct imu_sensor *imu, int16_t raw[6]) {
     return !all_equal(raw, 0) && !all_equal(raw, -1);
 }
 
+// A switched off sensor can also keep repeating its last values. With noise on six axes, a working one never does.
+static bool is_frozen(struct imu_sensor *imu, const int16_t raw[6]) {
+    if (memcmp(raw, imu->last_raw, sizeof(imu->last_raw)) != 0) {
+        memcpy(imu->last_raw, raw, sizeof(imu->last_raw));
+        imu->identical_readings = 1;
+    } else if (imu->identical_readings < MAX_IDENTICAL_READINGS) {
+        imu->identical_readings++;
+    }
+    return imu->identical_readings >= MAX_IDENTICAL_READINGS;
+}
+
 // A sensor that lost power, for example through a loose cable, comes back switched off. This runs in the sampling
 // interrupt, so it only writes one setting per sample.
 static void restore_next_setting(struct imu_sensor *imu) {
@@ -54,6 +68,7 @@ static void restore_next_setting(struct imu_sensor *imu) {
     if (imu->settings_pending > 0 &&
         imu->write_setting(imu, imu->settings[imu->settings_count - imu->settings_pending])) {
         imu->settings_pending--;
+        imu->identical_readings = 0;
     }
 }
 
@@ -90,7 +105,7 @@ void imu_sensor_read(struct imu_sensor *imu, int16_t *ax, int16_t *ay, int16_t *
     int16_t raw[6];
     int16_t *last = imu->last_values;
 
-    if (imu->settings_pending > 0 || !read_valid_raw(imu, raw)) {
+    if (imu->settings_pending > 0 || !read_valid_raw(imu, raw) || (imu->settings_count > 0 && is_frozen(imu, raw))) {
         imu->read_errors++;
         restore_next_setting(imu);
         *ax = last[0], *ay = last[1], *az = last[2];

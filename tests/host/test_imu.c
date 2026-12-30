@@ -258,6 +258,22 @@ static void sensor_recovers_after_losing_power(void) {
     CHECK(imu.read_errors >= 4 && imu.read_errors <= 12);
 }
 
+static void frozen_sensor_is_set_up_again(void) {
+    struct imu_sensor imu = new_lsm6dso();
+    float g[3];
+    imu_sensor_start(&imu, 200);
+    fake_lsm6dso.regs[0x11] = 0; // the simulated values never change, like those of a sensor after a reset
+    fake_lsm6dso.accel_g[2] = 1;
+    for (int i = 0; i < 9; i++) { read_g(&imu, g); }
+    CHECK_INT(imu.read_errors, 0);
+    for (int i = 0; i < 6; i++) { read_g(&imu, g); }
+    CHECK_INT(imu.read_errors, 6);
+    CHECK_INT(fake_lsm6dso.regs[0x11], 0x88);
+    fake_lsm6dso.accel_g[2] = 2;
+    read_g(&imu, g);
+    CHECK_NEAR(g[2], 2, 0.001);
+}
+
 static void temperature_is_read_once_a_second(void) {
     struct imu_sensor imu = new_imu();
     int16_t v[6];
@@ -292,5 +308,6 @@ void imu_tests(void) {
     RUN(lsm6ds3_filters_follow_the_sample_rate);
     RUN(failed_readings_repeat_the_last_value);
     RUN(sensor_recovers_after_losing_power);
+    RUN(frozen_sensor_is_set_up_again);
     RUN(temperature_is_read_once_a_second);
 }

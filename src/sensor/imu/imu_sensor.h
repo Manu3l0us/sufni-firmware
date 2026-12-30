@@ -113,6 +113,8 @@ struct imu_sensor {
     struct imu_setting settings[IMU_MAX_SETTINGS];
     uint8_t settings_count;
     uint8_t settings_pending;    // settings left to restore after the sensor lost power
+    int16_t last_raw[6];         // previous reading of the sensor
+    uint8_t identical_readings;  // in a row
     int16_t last_values[6];      // last good calibrated values
     uint32_t read_errors;        // failed readings
     uint16_t temperature_wait;   // samples until the temperature is read again
