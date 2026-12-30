@@ -472,7 +472,9 @@ FRESULT f_close(FIL *fp) {
     return fr;
 }
 
+int fake_file_reads;
 FRESULT f_read(FIL *fp, void *buff, UINT btr, UINT *br) {
+    fake_file_reads++;
     *br = 0;
     if (fp->magic != FIL_MAGIC || !(fp->mode & FA_READ)) {
         return FR_INVALID_OBJECT;

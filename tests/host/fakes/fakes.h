@@ -59,4 +59,5 @@ void fake_file_truncate(const char *path, size_t len);
 extern volatile bool fake_card_present; // a removed card must also be restarted by the driver once it is back
 extern volatile bool fake_card_blocked; // writes take forever until this is cleared
 extern volatile int fake_idle_loops; // counts calls of tight_loop_contents
+extern int fake_file_reads;      // number of f_read calls
 extern int fake_disk_space_left; // bytes that can still be written; -1 = unlimited
