@@ -21,12 +21,16 @@ static struct calibration_ctx ctx = {.fork = &fork_sensor,
                                      .disp = &disp};
 static int step;
 static bool shock_reversed;
+static bool imu_unplugged;
+static int tilt_ax, tilt_az; // reading in the tilt step
 
 static void read_raw(struct imu_sensor *imu, int16_t raw[6]) {
     (void)imu;
     for (int i = 0; i < 6; i++) { raw[i] = 0; }
-    raw[0] = step == 4 ? G / 2 : 0;
-    raw[2] = step == 4 ? 3547 : G;
+    if (!imu_unplugged) {
+        raw[0] = step == 4 ? tilt_ax : 0;
+        raw[2] = step == 4 ? tilt_az : G;
+    }
 }
 static bool imu_present(struct imu_sensor *imu) { return imu->available; }
 
@@ -45,6 +49,9 @@ static void rider(int press) {
 static void setup(void) {
     step = 0;
     shock_reversed = false;
+    imu_unplugged = false;
+    tilt_ax = G / 2; // 30 degrees
+    tilt_az = 3547;
     imu_fork = (struct imu_sensor){.available = true,
                                    .read_raw = read_raw,
                                    .check_availability = imu_present,
@@ -184,6 +191,91 @@ static void shock_that_does_not_move_is_reported(void) {
     CHECK(!fake_display_showed("FORK STILL"));
 }
 
+static void check_imu_is_not_calibrated(void) {
+    struct calibration_data data;
+    CHECK(calibration_load(&data));
+    CHECK_INT(data.travel.fork_baseline, 1000);
+    CHECK(!data.imu_fork.present);
+    CHECK(imu_fork.calibration.rotation.matrix[0][0] == 1.0f);
+}
+
+static void bike_that_was_not_tilted_is_reported(void) {
+    setup();
+    tilt_ax = 20; // only noise
+    tilt_az = G;
+    fake_press_right = true;
+    CHECK(calibration_run(&ctx));
+    CHECK(fake_display_showed("NOT TILTED"));
+    check_imu_is_not_calibrated();
+}
+
+static void small_tilt_is_not_enough(void) {
+    setup();
+    tilt_ax = 640; // 9 degrees
+    tilt_az = 4046;
+    fake_press_right = true;
+    CHECK(calibration_run(&ctx));
+    CHECK(fake_display_showed("NOT TILTED"));
+}
+
+static void tilt_of_11_degrees_is_enough(void) {
+    struct calibration_data data;
+    setup();
+    tilt_ax = 782;
+    tilt_az = 4021;
+    CHECK(calibration_run(&ctx));
+    CHECK(!fake_display_showed("NOT TILTED"));
+    CHECK(calibration_load(&data));
+    CHECK(data.imu_fork.present);
+}
+
+// Presses: the usual four without tilting, 5 retry, 6 tilted
+static void rider_forgetting_to_tilt(int press) {
+    if (press == 6) {
+        tilt_ax = G / 2;
+        tilt_az = 3547;
+    }
+    rider(press > 4 ? 4 : press);
+}
+static void tilt_can_be_retried(void) {
+    struct calibration_data data;
+    setup();
+    tilt_ax = 0;
+    tilt_az = G;
+    fake_on_press = rider_forgetting_to_tilt;
+    CHECK(calibration_run(&ctx));
+    CHECK(fake_display_showed("NOT TILTED"));
+    CHECK(fake_display_showed("CAL OK"));
+    CHECK(calibration_load(&data));
+    CHECK(data.imu_fork.present);
+    CHECK(data.imu_fork.rotation[0][0] > 0.99f);
+}
+
+static void rider_losing_imu_when_level(int press) {
+    rider(press);
+    imu_unplugged = press >= 3;
+}
+static void rider_losing_imu_when_tilted(int press) {
+    rider(press);
+    imu_unplugged = press >= 4;
+}
+static void lost_imu_is_reported_in_both_steps(void) {
+    setup();
+    fake_on_press = rider_losing_imu_when_level;
+    fake_press_right = true;
+    CHECK(calibration_run(&ctx));
+    CHECK(fake_display_showed("FORK IMU"));
+    check_imu_is_not_calibrated();
+
+    fakes_reset();
+    setup();
+    fake_on_press = rider_losing_imu_when_tilted;
+    fake_press_right = true;
+    CHECK(calibration_run(&ctx));
+    CHECK(fake_display_showed("FORK IMU"));
+    check_imu_is_not_calibrated();
+}
+
 static void rider_repeating(int press) { rider((press - 1) % 4 + 1); }
 static void full_card_does_not_show_ok(void) {
     struct calibration_data data;
@@ -219,6 +311,11 @@ void calibration_flow_tests(void) {
     RUN(missing_fork_can_be_retried);
     RUN(fork_that_lost_power_is_noticed);
     RUN(shock_that_does_not_move_is_reported);
+    RUN(bike_that_was_not_tilted_is_reported);
+    RUN(small_tilt_is_not_enough);
+    RUN(tilt_of_11_degrees_is_enough);
+    RUN(tilt_can_be_retried);
+    RUN(lost_imu_is_reported_in_both_steps);
     RUN(full_card_does_not_show_ok);
     RUN(damaged_file_asks_for_calibration);
 }

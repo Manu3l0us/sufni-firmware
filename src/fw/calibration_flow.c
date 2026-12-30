@@ -193,26 +193,6 @@ static bool do_travel(struct calibration_ctx *ctx, struct travel_cal_data *resul
     return travel[0].used || travel[1].used;
 }
 
-static void do_imu_stationary(struct calibration_ctx *ctx) {
-    display_message(ctx->disp, "IMU STAT..");
-    LOG("CAL", "Starting IMU stationary calibration\n");
-
-    if (ctx->imu_frame && ctx->imu_frame->available) {
-        LOG("CAL", "Calibrating Frame IMU stationary\n");
-        imu_sensor_calibrate_stationary(ctx->imu_frame);
-    }
-    if (ctx->imu_fork && ctx->imu_fork->available) {
-        LOG("CAL", "Calibrating Fork IMU stationary\n");
-        imu_sensor_calibrate_stationary(ctx->imu_fork);
-    }
-    if (ctx->imu_rear && ctx->imu_rear->available) {
-        LOG("CAL", "Calibrating Rear IMU stationary\n");
-        imu_sensor_calibrate_stationary(ctx->imu_rear);
-    }
-
-    LOG("CAL", "IMU stationary calibration complete\n");
-}
-
 static void copy_imu_cal_to_data(struct imu_sensor *imu, struct imu_cal_data *data) {
     data->present = true;
     memcpy(data->gyro_bias, imu->calibration.gyro_bias, sizeof(data->gyro_bias));
@@ -265,34 +245,96 @@ static void apply_loaded_calibration(struct calibration_ctx *ctx, const struct c
 #endif
 }
 
-static void do_imu_tilt(struct calibration_ctx *ctx, struct calibration_data *result) {
-    display_message(ctx->disp, "IMU TILT..");
-    LOG("CAL", "Starting IMU tilt calibration\n");
+struct imu_step {
+    struct imu_sensor *sensor;
+    struct imu_cal_data *result;
+    const char *error_message;
+    bool used;
+};
 
-    if (ctx->imu_frame && ctx->imu_frame->available) {
-        LOG("CAL", "Calibrating Frame IMU tilt\n");
-        imu_sensor_calibrate_tilted(ctx->imu_frame);
-    }
-    if (ctx->imu_fork && ctx->imu_fork->available) {
-        LOG("CAL", "Calibrating Fork IMU tilt\n");
-        imu_sensor_calibrate_tilted(ctx->imu_fork);
-    }
-    if (ctx->imu_rear && ctx->imu_rear->available) {
-        LOG("CAL", "Calibrating Rear IMU tilt\n");
-        imu_sensor_calibrate_tilted(ctx->imu_rear);
-    }
+// An IMU without calibration records in its own directions and without zero point.
+static void skip_imu(struct imu_step *imu) {
+    imu->sensor->calibration = (struct imu_calibration)IMU_CALIBRATION_DEFAULT;
+    imu->used = false;
+}
 
-    LOG("CAL", "IMU tilt calibration complete\n");
+static bool any_imu_used(const struct imu_step imus[3]) { return imus[0].used || imus[1].used || imus[2].used; }
 
-    if (ctx->imu_frame && ctx->imu_frame->available) {
-        copy_imu_cal_to_data(ctx->imu_frame, &result->imu_frame);
+// Both steps ask what to do about an IMU that can't be read. Returns true to repeat the step.
+static bool retry_imu(struct calibration_ctx *ctx, struct imu_step *imu) {
+    if (ask_retry(ctx, imu->error_message, "L:retry R:skip")) {
+        return true;
     }
-    if (ctx->imu_fork && ctx->imu_fork->available) {
-        copy_imu_cal_to_data(ctx->imu_fork, &result->imu_fork);
+    skip_imu(imu);
+    return false;
+}
+
+static void do_imu_stationary(struct calibration_ctx *ctx, struct imu_step imus[3]) {
+    bool retry = true;
+    while (retry && any_imu_used(imus)) {
+        idle_update(ctx, "IMU LEVEL");
+        wait_for_left_button(ctx, "IMU LEVEL");
+        display_message(ctx->disp, "IMU STAT..");
+        LOG("CAL", "Starting IMU stationary calibration\n");
+
+        retry = false;
+        for (int i = 0; i < 3 && !retry; i++) {
+            if (imus[i].used && !imu_sensor_calibrate_stationary(imus[i].sensor)) {
+                retry = retry_imu(ctx, &imus[i]);
+            }
+        }
     }
-    if (ctx->imu_rear && ctx->imu_rear->available) {
-        copy_imu_cal_to_data(ctx->imu_rear, &result->imu_rear);
+}
+
+static void do_imu_tilt(struct calibration_ctx *ctx, struct imu_step imus[3]) {
+    bool retry = true;
+    while (retry && any_imu_used(imus)) {
+        bool too_small[3] = {false};
+
+        idle_update(ctx, "IMU TILT");
+        wait_for_left_button(ctx, "IMU TILT");
+        display_message(ctx->disp, "IMU TILT..");
+        LOG("CAL", "Starting IMU tilt calibration\n");
+
+        retry = false;
+        for (int i = 0; i < 3 && !retry; i++) {
+            if (imus[i].used) {
+                enum imu_tilt_result tilt = imu_sensor_calibrate_tilted(imus[i].sensor);
+                too_small[i] = tilt == IMU_TILT_TOO_SMALL;
+                if (tilt == IMU_TILT_READ_FAILED) {
+                    retry = retry_imu(ctx, &imus[i]);
+                }
+            }
+        }
+        if (!retry && (too_small[0] || too_small[1] || too_small[2])) {
+            retry = ask_retry(ctx, "NOT TILTED", "L:retry R:skip");
+            for (int i = 0; i < 3 && !retry; i++) {
+                if (too_small[i]) {
+                    skip_imu(&imus[i]);
+                }
+            }
+        }
     }
+}
+
+// Returns false if no IMU was calibrated.
+static bool do_imus(struct calibration_ctx *ctx, struct calibration_data *result) {
+    struct imu_step imus[3] = {
+        {.sensor = ctx->imu_frame, .result = &result->imu_frame, .error_message = "FRAME IMU"},
+        {.sensor = ctx->imu_fork, .result = &result->imu_fork, .error_message = "FORK IMU"},
+        {.sensor = ctx->imu_rear, .result = &result->imu_rear, .error_message = "REAR IMU"},
+    };
+    for (int i = 0; i < 3; i++) { imus[i].used = imus[i].sensor && imus[i].sensor->available; }
+
+    do_imu_stationary(ctx, imus);
+    do_imu_tilt(ctx, imus);
+
+    for (int i = 0; i < 3; i++) {
+        if (imus[i].used) {
+            copy_imu_cal_to_data(imus[i].sensor, imus[i].result);
+        }
+    }
+    return any_imu_used(imus);
 }
 
 // ----------------------------------------------------------------------------
@@ -342,14 +384,11 @@ bool calibration_run(struct calibration_ctx *ctx) {
             continue;
         }
 
-        if (has_any_imu(ctx)) {
-            idle_update(ctx, "IMU LEVEL");
-            wait_for_left_button(ctx, "IMU LEVEL");
-            do_imu_stationary(ctx);
-
-            idle_update(ctx, "IMU TILT");
-            wait_for_left_button(ctx, "IMU TILT");
-            do_imu_tilt(ctx, &result);
+        bool imu_calibrated = has_any_imu(ctx) && do_imus(ctx, &result);
+        if (!travel_calibrated && !imu_calibrated) {
+            display_message(ctx->disp, "CAL ERR");
+            sleep_ms(1000);
+            continue;
         }
 
         if (!calibration_save(&result)) {

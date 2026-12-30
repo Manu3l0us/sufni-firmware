@@ -107,6 +107,13 @@ IMU calibration has two physical positions. Do this on a flat, level surface. Th
 
    ![imu calibration, tilt step](pics/screens/imu_tilt.png)
 
+If something goes wrong, the display says so:
+
+- `FRAME IMU` / `FORK IMU` / `REAR IMU`: this IMU could not be read. Check the cable.
+- `NOT TILTED`: the bike was tilted by less than 10 degrees, so the forward direction can't be determined. Lift the front wheel higher.
+
+Press **Left** to repeat the step, or **Right** to go on without calibrating the IMU. An IMU without calibration is still recorded, but in its own directions instead of the bike's.
+
 After the last step, the device saves everything together and shows `CAL OK`. Until then your previous calibration is kept. `SAVE ERR` means the SD card couldn't be written, for example because it is full.
 
 ### Re-running calibration later
