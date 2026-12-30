@@ -51,7 +51,6 @@ static void mdns_srv_txt(struct mdns_service *service, void *txt_userdata) {
 }
 
 static void tcpserver_reset_connection_state(struct tcpserver *server) {
-    server->close_client_requested = false;
     server->protocol_mode = TCPSERVER_PROTOCOL_UNKNOWN;
     server->protocol_ops = NULL;
     cyw43_arch_lwip_begin();
@@ -64,13 +63,18 @@ static void tcpserver_reset_connection_state(struct tcpserver *server) {
     memset(server->rx_buffer, 0, sizeof(server->rx_buffer));
     server->live = (struct live_protocol_session){0};
     management_protocol_reset_session(server);
-    server->client_connected = false; // last, because a new client can be accepted from here on
+
+    // Last, because a new client can be accepted from here on. Until then, it has to wait.
+    cyw43_arch_lwip_begin();
+    server->client_connected = false;
+    server->close_client_requested = false;
+    cyw43_arch_lwip_end();
 }
 
 static bool tcpserver_can_accept_client(const struct tcpserver *server) {
     size_t index;
 
-    if (server->err_disconnect_pending || server->client_connected) {
+    if (server->err_disconnect_pending || server->client_connected || server->waiting_pcb != NULL) {
         return false;
     }
 
@@ -108,6 +112,7 @@ static void tcpserver_complete_error_disconnect(struct tcpserver *server) {
 static err_t tcpserver_close_client(struct tcpserver *server) {
     err_t err = ERR_OK;
 
+    server->close_client_requested = true; // a new client may wait from here on
     if (server->client_pcb != NULL) {
         struct tcp_pcb *pcb = server->client_pcb;
 
@@ -343,6 +348,76 @@ static void tcp_server_err(void *arg, err_t err) {
     server->err_disconnect_pending = true;
 }
 
+static void tcpserver_drop_waiting_rx(struct tcpserver *server) {
+    if (server->waiting_rx != NULL) {
+        pbuf_free(server->waiting_rx);
+        server->waiting_rx = NULL;
+    }
+}
+
+static err_t tcp_waiting_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err) {
+    struct tcpserver *server = (struct tcpserver *)arg;
+
+    if (p == NULL || err != ERR_OK) {
+        // It gave up before its turn.
+        if (p != NULL) {
+            pbuf_free(p);
+        }
+        tcpserver_drop_waiting_rx(server);
+        server->waiting_pcb = NULL;
+        tcp_err(tpcb, NULL);
+        tcp_abort(tpcb);
+        return ERR_ABRT;
+    }
+
+    if (server->waiting_rx == NULL) {
+        server->waiting_rx = p;
+    } else {
+        pbuf_cat(server->waiting_rx, p);
+    }
+    return ERR_OK;
+}
+
+static void tcp_waiting_err(void *arg, err_t err) {
+    struct tcpserver *server = (struct tcpserver *)arg;
+
+    LWIP_UNUSED_ARG(err);
+
+    server->waiting_pcb = NULL; // already freed by lwIP
+    tcpserver_drop_waiting_rx(server);
+}
+
+// Call with the lwIP lock held.
+static void tcpserver_start_client(struct tcpserver *server, struct tcp_pcb *client_pcb) {
+    LOG("TCP", "Client connected\n");
+    tcpserver_reset_connection_state(server);
+    server->client_pcb = client_pcb;
+    server->client_connected = true;
+
+    tcp_arg(client_pcb, server);
+    tcp_sent(client_pcb, tcp_server_sent);
+    tcp_recv(client_pcb, tcp_server_recv);
+    tcp_poll(client_pcb, tcp_server_poll, POLL_TIME_S * 2);
+    tcp_err(client_pcb, tcp_server_err);
+}
+
+static void tcpserver_start_waiting_client(struct tcpserver *server) {
+    cyw43_arch_lwip_begin();
+    if (server->waiting_pcb != NULL) {
+        struct tcp_pcb *client_pcb = server->waiting_pcb;
+
+        server->waiting_pcb = NULL;
+        if (tcpserver_can_accept_client(server)) {
+            tcpserver_start_client(server, client_pcb);
+            server->rx_pending = server->waiting_rx;
+            server->waiting_rx = NULL;
+        } else {
+            server->waiting_pcb = client_pcb;
+        }
+    }
+    cyw43_arch_lwip_end();
+}
+
 static err_t tcp_server_accept(void *arg, struct tcp_pcb *client_pcb, err_t err) {
     struct tcpserver *server = (struct tcpserver *)arg;
 
@@ -351,7 +426,22 @@ static err_t tcp_server_accept(void *arg, struct tcp_pcb *client_pcb, err_t err)
         return ERR_VAL;
     }
 
+    ip_set_option(client_pcb, SOF_KEEPALIVE);
+    client_pcb->keep_idle = KEEPALIVE_IDLE_MS;
+    client_pcb->keep_intvl = KEEPALIVE_INTERVAL_MS;
+    client_pcb->keep_cnt = KEEPALIVE_COUNT;
+
     if (!tcpserver_can_accept_client(server)) {
+        // The app closes its connection and opens the next one right away, often before we have cleaned up.
+        bool previous_client_is_done = !server->client_connected || server->close_client_requested;
+        if (previous_client_is_done && !server->finish_requested && server->waiting_pcb == NULL) {
+            server->waiting_pcb = client_pcb;
+            tcp_arg(client_pcb, server);
+            tcp_recv(client_pcb, tcp_waiting_recv);
+            tcp_err(client_pcb, tcp_waiting_err);
+            return ERR_OK;
+        }
+
         LOG("TCP", "Rejecting client while protocol state is busy\n");
         tcp_abort(client_pcb);
         return ERR_ABRT;
@@ -370,20 +460,7 @@ static err_t tcp_server_accept(void *arg, struct tcp_pcb *client_pcb, err_t err)
         server->client_pcb = NULL;
     }
 
-    LOG("TCP", "Client connected\n");
-    tcpserver_reset_connection_state(server);
-    server->client_pcb = client_pcb;
-    server->client_connected = true;
-
-    tcp_arg(client_pcb, server);
-    tcp_sent(client_pcb, tcp_server_sent);
-    tcp_recv(client_pcb, tcp_server_recv);
-    tcp_poll(client_pcb, tcp_server_poll, POLL_TIME_S * 2);
-    tcp_err(client_pcb, tcp_server_err);
-    ip_set_option(client_pcb, SOF_KEEPALIVE);
-    client_pcb->keep_idle = KEEPALIVE_IDLE_MS;
-    client_pcb->keep_intvl = KEEPALIVE_INTERVAL_MS;
-    client_pcb->keep_cnt = KEEPALIVE_COUNT;
+    tcpserver_start_client(server, client_pcb);
     return ERR_OK;
 }
 
@@ -426,6 +503,9 @@ static void tcpserver_teardown(struct tcpserver *server) {
     }
 
     cyw43_arch_lwip_begin();
+    if (server->waiting_pcb != NULL) {
+        tcp_abort(server->waiting_pcb); // tcp_waiting_err cleans up
+    }
     if (server->server_pcb != NULL) {
         tcp_arg(server->server_pcb, NULL);
         tcp_close(server->server_pcb);
@@ -448,6 +528,8 @@ bool tcpserver_init(struct tcpserver *server, const struct tcpserver_options *op
 
     server->server_pcb = NULL;
     server->client_pcb = NULL;
+    server->waiting_pcb = NULL;
+    server->waiting_rx = NULL;
     server->netif = wifi_active_netif();
     server->mdns_slot = -1;
     server->mdns_netif_added = false;
@@ -519,6 +601,7 @@ bool tcpserver_run(struct tcpserver *server, tcpserver_stop_requested_fn stop_re
         }
 
         tcpserver_complete_error_disconnect(server);
+        tcpserver_start_waiting_client(server);
         tcpserver_report_client_status_change(server, &reported_client_status, wifi_station_connected);
 
         if (server->client_connected) {

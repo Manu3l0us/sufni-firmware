@@ -42,6 +42,8 @@ struct tcpserver_options {
 struct tcpserver {
     struct tcp_pcb *server_pcb;
     struct tcp_pcb *client_pcb;
+    struct tcp_pcb *waiting_pcb; // next client, while the previous one is being cleaned up; needs the lwIP lock
+    struct pbuf *waiting_rx;     // what the waiting client has sent so far; needs the lwIP lock
     struct netif *netif;
     s8_t mdns_slot;
     bool mdns_initialized;
