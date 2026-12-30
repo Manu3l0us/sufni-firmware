@@ -39,6 +39,7 @@ int main(void) {
     sst_format_tests();
     helpers_tests();
     gps_tests();
+    clock_tests();
     printf("\n%d passed, %d failed, %d known issues\n", passed, failed, known);
     return failed ? 1 : 0;
 }

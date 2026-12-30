@@ -21,6 +21,6 @@ void ds3231_init(struct ds3231 *d, PIO pio, uint sm, int (*i2c_write)(PIO, uint,
 
 bool ds3231_get_datetime(struct ds3231 *d, struct tm *tm);
 
-void ds3231_set_datetime(struct ds3231 *d, const struct tm *tm);
+bool ds3231_set_datetime(struct ds3231 *d, const struct tm *tm);
 
 #endif // _DS3231_H

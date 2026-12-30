@@ -49,3 +49,4 @@ void calibration_flow_tests(void);
 void sst_format_tests(void);
 void helpers_tests(void);
 void gps_tests(void);
+void clock_tests(void);
