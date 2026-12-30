@@ -68,6 +68,7 @@ static void tcpserver_reset_connection_state(struct tcpserver *server) {
     cyw43_arch_lwip_begin();
     server->client_connected = false;
     server->close_client_requested = false;
+    server->err_disconnect_pending = false;
     cyw43_arch_lwip_end();
 }
 
@@ -101,7 +102,6 @@ static void tcpserver_complete_error_disconnect(struct tcpserver *server) {
         server->protocol_ops->on_disconnect(server);
     }
     tcpserver_reset_connection_state(server);
-    server->err_disconnect_pending = false;
 
     if (server->last_error != 0) {
         LOG("TCP", "Client disconnected with error: %d\n", server->last_error);
@@ -113,19 +113,22 @@ static err_t tcpserver_close_client(struct tcpserver *server) {
     err_t err = ERR_OK;
 
     server->close_client_requested = true; // a new client may wait from here on
-    if (server->client_pcb != NULL) {
-        struct tcp_pcb *pcb = server->client_pcb;
 
-        if (server->protocol_ops != NULL) {
-            server->protocol_ops->on_disconnect(server);
-        }
+    // Also needed if tcp_server_err has already freed the PCB.
+    if (server->protocol_ops != NULL) {
+        server->protocol_ops->on_disconnect(server);
+    }
+
+    if (server->client_pcb != NULL) {
+        struct tcp_pcb *pcb;
 
         // All lwIP PCB operations must be inside the lock — the CYW43 background
         // interrupt can otherwise process packets mid-close and corrupt the pool.
         // Re-check the pointer: tcp_server_err may have freed the PCB during
         // on_disconnect (e.g. live abort spin-wait).
         cyw43_arch_lwip_begin();
-        if (server->client_pcb == pcb) {
+        pcb = server->client_pcb;
+        if (pcb != NULL) {
             tcp_arg(pcb, NULL);
             tcp_poll(pcb, NULL, 0);
             tcp_sent(pcb, NULL);
@@ -141,8 +144,6 @@ static err_t tcpserver_close_client(struct tcpserver *server) {
         cyw43_arch_lwip_end();
     }
 
-    // Clear the flag in case tcp_server_err raced with this close path.
-    server->err_disconnect_pending = false;
     tcpserver_reset_connection_state(server);
     return err;
 }
