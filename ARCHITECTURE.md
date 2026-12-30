@@ -495,7 +495,7 @@ When USB is connected at boot, the device enters MSC mode and exposes the SD car
 
 ### PIO I2C
 
-A PIO-based I2C implementation (`src/pio_i2c/`) on PIO0 SM0 is used for the DS3231 RTC and I2C display. It has no lock, so only Core 0 may use it, and never from an interrupt. This frees up both hardware I2C peripherals for sensors.
+A PIO-based I2C implementation (`src/pio_i2c/`) on PIO0 SM0 is used for the DS3231 RTC and I2C display. It has no lock, so only Core 0 may use it, and never from an interrupt. A transfer that makes no progress for 20 ms fails, and the bus is reset after every failed transfer. While a line is stuck, further transfers fail right away. This frees up both hardware I2C peripherals for sensors.
 
 ### Pin allocation (default)
 
