@@ -21,13 +21,21 @@
 #define WRITE_MASK 0x7F
 #define READ_MASK  0x80
 
+#define LSM6DSO_ID 0x6C
+#define LSM6DS3_ID 0x69
+
 #define SENSOR_I2C_BAUDRATE      1000000u
+#define LSM6DS3_I2C_BAUDRATE     400000u // the LSM6DS3 is not specified for more
 #define I2C_RECOVERY_PULSE_COUNT 9u
 #define I2C_RECOVERY_DELAY_US    5u
 #define LSM6DSO_I2C_TIMEOUT_US   2000u
 
+static uint i2c_baudrate(const struct imu_sensor *imu) {
+    return imu->type == IMU_TYPE_LSM6DS3 ? LSM6DS3_I2C_BAUDRATE : SENSOR_I2C_BAUDRATE;
+}
+
 static bool lsm6dso_recover_bus(struct imu_sensor *imu) {
-    return i2c_recover_bus(imu->comm.i2c.instance, imu->comm.i2c.sda_gpio, imu->comm.i2c.scl_gpio, SENSOR_I2C_BAUDRATE,
+    return i2c_recover_bus(imu->comm.i2c.instance, imu->comm.i2c.sda_gpio, imu->comm.i2c.scl_gpio, i2c_baudrate(imu),
                            I2C_RECOVERY_PULSE_COUNT, I2C_RECOVERY_DELAY_US);
 }
 
@@ -121,7 +129,7 @@ void lsm6dso_init(struct imu_sensor *imu) {
         gpio_set_dir(imu->comm.spi.cs_gpio, GPIO_OUT);
         gpio_put(imu->comm.spi.cs_gpio, 1);
     } else {
-        i2c_init(imu->comm.i2c.instance, SENSOR_I2C_BAUDRATE);
+        i2c_init(imu->comm.i2c.instance, i2c_baudrate(imu));
         gpio_set_function(imu->comm.i2c.sda_gpio, GPIO_FUNC_I2C);
         gpio_set_function(imu->comm.i2c.scl_gpio, GPIO_FUNC_I2C);
         gpio_pull_up(imu->comm.i2c.sda_gpio);
@@ -141,7 +149,12 @@ void lsm6dso_init(struct imu_sensor *imu) {
 
     if (imu->protocol == IMU_PROTOCOL_SPI) {
         write_register(imu, CTRL4_C, 0x04); // Disable I2C
+    } else {
+        i2c_set_baudrate(imu->comm.i2c.instance, i2c_baudrate(imu));
     }
+    LOG("IMU", "Found %s\n", imu->type == IMU_TYPE_LSM6DS3 ? "LSM6DS3" : "LSM6DSO");
+
+    // The registers used here are the same on both chips.
 
     write_register(imu, CTRL3_C, 0x44);
     write_register(imu, CTRL1_XL, 0x8C); // 1.66kHz ODR, ±8g
@@ -158,7 +171,12 @@ bool lsm6dso_check_availability(struct imu_sensor *imu) {
     uint8_t id = 0;
     for (int i = 0; i < 5; i++) {
         id = read_register(imu, WHO_AM_I);
-        if (id == 0x6C) {
+        if (id == LSM6DSO_ID) {
+            return true;
+        }
+        if (id == LSM6DS3_ID) {
+            imu->type = IMU_TYPE_LSM6DS3;
+            imu->temp_scale = LSM6DS3_TEMP_SCALE;
             return true;
         }
         sleep_ms(10);
@@ -191,5 +209,5 @@ int16_t lsm6dso_read_temperature(struct imu_sensor *imu) {
 
 float lsm6dso_temperature_celsius(struct imu_sensor *imu) {
     int16_t raw_temperature = lsm6dso_read_temperature(imu);
-    return 25.0f + (float)raw_temperature / 256.0f;
+    return imu->temp_offset + (float)raw_temperature / imu->temp_scale;
 }

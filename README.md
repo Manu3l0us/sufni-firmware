@@ -55,6 +55,8 @@ The script walks you through the following options:
 | IMU protocol (LSM6DSO only)     | I2C, SPI                                | I2C      |
 | Log to file (debug builds only) | Off, On                                 | Off      |
 
+For an LSM6DS3, choose LSM6DSO; the firmware detects which one is connected. If its address is `0x6A`, add for example `"IMU_FORK_ADDRESS": "0x6A"` to the `cacheVariables` of both presets.
+
 The script generates two presets: a **Release** build and a **Debug** build. The Debug preset enables USB serial output (`USB_UART_DEBUG`) and optionally file logging. Preset names are derived from the selected options (e.g. `pico2-spi-i2c-f_as5600-s_as5600-fr_mpu6050-fo_lsm6dso-gps_lc76g-release`).
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full table of build variables, the state machine, SST binary format specification, data pipeline, sensor abstraction, calibration system, and hardware interfaces.
