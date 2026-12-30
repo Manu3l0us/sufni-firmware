@@ -22,6 +22,9 @@ struct fw_button_handlers {
     void (*on_right_longpress)(void *user_data);
 };
 
+// Also used after sleeping
+void init_wifi_chip(void);
+
 enum state fw_init(ssd1306_t *disp, struct ds3231 *rtc, struct calibration_ctx *cal_ctx,
                    struct fw_power_state *power_state, const struct fw_button_handlers *button_handlers);
 

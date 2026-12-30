@@ -8,14 +8,16 @@
 
 #include "ff.h"
 #include "hardware/adc.h"
+#include "hardware/clocks.h"
 #include "hardware/gpio.h"
+#include "hardware/pll.h"
 #include "hardware/rosc.h"
+#include "hardware/sync.h"
 #include "hardware/timer.h"
 #include "pico/cyw43_arch.h"
 #include "pico/multicore.h"
 #include "pico/platform.h"
 #include "pico/runtime_init.h"
-#include "pico/sleep.h"
 #include "pico/time.h"
 #include "pico/types.h"
 
@@ -217,42 +219,76 @@ static void on_idle() {
     }
 }
 
+static bool any_button_pressed(void) { return !gpio_get(BUTTON_LEFT) || !gpio_get(BUTTON_RIGHT); }
+
+// Leaves only the crystal running, which also keeps the time. sleep_run_from_xosc() can't be used, because it also
+// sets up the default UART, which may belong to the GPS.
+static void run_from_crystal(void) {
+    clock_configure(clk_ref, CLOCKS_CLK_REF_CTRL_SRC_VALUE_XOSC_CLKSRC, 0, XOSC_HZ, XOSC_HZ);
+    clock_configure(clk_sys, CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLK_REF, 0, XOSC_HZ, XOSC_HZ);
+    clock_configure(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLK_SYS, XOSC_HZ, XOSC_HZ);
+    clock_stop(clk_adc);
+    clock_stop(clk_usb);
+#if PICO_RP2040
+    clock_configure(clk_rtc, 0, CLOCKS_CLK_RTC_CTRL_AUXSRC_VALUE_XOSC_CLKSRC, XOSC_HZ, 46875);
+#else
+    clock_stop(clk_hstx);
+#endif
+    pll_deinit(pll_sys);
+    pll_deinit(pll_usb);
+    rosc_disable();
+}
+
 static void on_sleep() {
     LOG("POWER", "Entering sleep mode\n");
     log_close();
-    sleep_run_from_xosc();
-    display_message(&disp, "Sleep.");
-
-#if PICO_RP2040
-    clocks_hw->sleep_en0 = CLOCKS_SLEEP_EN0_CLK_RTC_RTC_BITS;
-    clocks_hw->sleep_en1 = 0x0;
-#endif
-    display_message(&disp, "Sleep..");
-
-#if PICO_RP2040
-    scb_hw->scr = power_state.scb_orig | M0PLUS_SCR_SLEEPDEEP_BITS;
-#else
-    scb_hw->scr = power_state.scb_orig | M33_SCR_SLEEPDEEP_BITS;
-#endif
     display_message(&disp, "Sleep...");
-
-    disable_button(BUTTON_LEFT, false);
-    disable_button(BUTTON_RIGHT, true);
+    sleep_ms(500);
     ssd1306_poweroff(&disp);
+
+    disable_button(BUTTON_LEFT, true);
+    disable_button(BUTTON_RIGHT, true);
+    wifi_chip_stop();
+    core1_pause();
+    run_from_crystal();
+
+    // While both cores sleep, only the time and the detection of button presses keep running.
+#if PICO_RP2040
+    clocks_hw->sleep_en0 = CLOCKS_SLEEP_EN0_CLK_RTC_RTC_BITS | CLOCKS_SLEEP_EN0_CLK_SYS_IO_BITS;
+#else
+    clocks_hw->sleep_en0 = CLOCKS_SLEEP_EN0_CLK_REF_POWMAN_BITS | CLOCKS_SLEEP_EN0_CLK_SYS_IO_BITS;
+#endif
+    clocks_hw->sleep_en1 = 0x0;
+    scb_hw->scr = power_state.scb_orig | ARM_CPU_PREFIXED(SCR_SLEEPDEEP_BITS);
+
+    bool pressed = false;
+    while (!pressed) {
+        // A press between the check and __wfi() still ends __wfi(), although interrupts are off.
+        uint32_t interrupts = save_and_disable_interrupts();
+        pressed = any_button_pressed();
+        if (!pressed) {
+            __wfi();
+        }
+        restore_interrupts(interrupts);
+    }
     state = WAKING;
-    __wfi();
 }
 
 static void on_waking() {
-    LOG("POWER", "Waking from sleep\n");
-    rosc_write(&rosc_hw->ctrl, ROSC_CTRL_ENABLE_BITS);
-
     scb_hw->scr = power_state.scb_orig;
     clocks_hw->sleep_en0 = power_state.clock0_orig;
     clocks_hw->sleep_en1 = power_state.clock1_orig;
+    rosc_write(&rosc_hw->ctrl, ROSC_CTRL_ENABLE_BITS);
     runtime_init_clocks();
+    core1_resume();
+    LOG("POWER", "Waking from sleep\n");
 
     ssd1306_poweron(&disp);
+    init_wifi_chip();
+
+    // Releasing the button that woke the device must not start a recording or the next sleep.
+    while (any_button_pressed()) { tight_loop_contents(); }
+    sleep_ms(20); // contact bounce
     enable_button(BUTTON_LEFT);
     enable_button(BUTTON_RIGHT);
     state = IDLE;

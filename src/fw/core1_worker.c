@@ -6,6 +6,8 @@
 #include "../net/wifi.h"
 #include "../util/log.h"
 
+#include "hardware/structs/scb.h"
+#include "hardware/sync.h"
 #include "pico/multicore.h"
 #include "pico/platform.h"
 #include "pico/time.h"
@@ -425,6 +427,33 @@ bool core1_wait_for_event(enum core1_dispatch_event expected_event, int32_t *eve
     return event_id == expected_event;
 }
 
+static volatile bool pause_requested;
+static volatile bool paused;
+
+void core1_pause(void) {
+    absolute_time_t timeout = make_timeout_time_ms(1000);
+    pause_requested = true;
+    while (!paused && !time_reached(timeout)) { sleep_ms(1); }
+}
+
+void core1_resume(void) {
+    pause_requested = false;
+    __sev();
+    while (paused) { tight_loop_contents(); }
+}
+
+// Must not use sleep_ms() or other timers, because they wake core 0.
+static void pause_if_requested(void) {
+    if (!pause_requested) {
+        return;
+    }
+    hw_set_bits(&scb_hw->scr, ARM_CPU_PREFIXED(SCR_SLEEPDEEP_BITS));
+    paused = true;
+    while (pause_requested) { __wfe(); }
+    hw_clear_bits(&scb_hw->scr, ARM_CPU_PREFIXED(SCR_SLEEPDEEP_BITS));
+    paused = false;
+}
+
 void core1_worker_main(void) {
     core1_set_mode(CORE1_MODE_IDLE);
     core1_publish_network_session_status(0, 0, NETWORK_SESSION_PHASE_IDLE, NETWORK_SESSION_ERR_NONE);
@@ -434,6 +463,7 @@ void core1_worker_main(void) {
         log_core1_drain();
 
         if (!multicore_fifo_rvalid()) {
+            pause_if_requested();
             sleep_ms(1);
             continue;
         }
