@@ -86,9 +86,11 @@ int main(int argc, char **argv) {
     (void)argc;
     out_dir = argv[1];
 
-    const struct sensor_view_model all = {true, true, 2, 2};
-    const struct sensor_view_model some = {false, true, 1, 2};
-    const struct sensor_view_model no_imu = {true, false, 0, 0};
+    const struct sensor_view_model all = {true, true, 2, 2, false, false};
+    const struct sensor_view_model some = {false, true, 1, 2, false, false};
+    const struct sensor_view_model no_imu = {true, false, 0, 0, false, false};
+    const struct sensor_view_model gps_ok = {true, true, 2, 2, true, true};
+    const struct sensor_view_model gps_missing = {true, true, 1, 2, true, false};
 
     display_idle_view(&disp, &(struct idle_view_model){false, 0, true, 14, 37, all});
     save("idle-usb");
@@ -96,10 +98,20 @@ int main(int argc, char **argv) {
     save("idle-battery");
     display_idle_view(&disp, &(struct idle_view_model){true, 100, true, 20, 48, no_imu});
     save("idle-full");
-    display_recording_view(&disp, &(struct recording_view_model){754, 42, all});
+    display_idle_view(&disp, &(struct idle_view_model){true, 76, true, 14, 37, gps_ok});
+    save("idle-gps");
+    display_idle_view(&disp, &(struct idle_view_model){true, 100, true, 14, 37, gps_missing});
+    save("idle-gps-missing");
+    display_idle_view(&disp, &(struct idle_view_model){false, 0, true, 14, 37, gps_ok});
+    save("idle-gps-usb");
+    display_recording_view(&disp, &(struct recording_view_model){754, 42, false, 0, all});
     save("recording");
-    display_recording_view(&disp, &(struct recording_view_model){9 * 3600 + 58 * 60 + 9, 65535, some});
+    display_recording_view(&disp, &(struct recording_view_model){9 * 3600 + 58 * 60 + 9, 65535, true, 100, some});
     save("recording-long");
+    display_recording_view(&disp, &(struct recording_view_model){754, 42, true, 76, gps_ok});
+    save("recording-gps");
+    display_recording_view(&disp, &(struct recording_view_model){754, 65535, true, 8, gps_missing});
+    save("recording-gps-lost");
     display_gps_wait_view(&disp, false, 5, 12.3f);
     save("gps-searching");
     display_gps_wait_view(&disp, true, 9, 2.1f);
@@ -117,6 +129,9 @@ int main(int argc, char **argv) {
         display_error(&disp, errors[i][0], "restart to try again"); // the longest hint
         save(errors[i][1]);
     }
+
+    display_error(&disp, "SD ERR", "press a button"); // while recording
+    save("error-recording");
 
     static const char *const messages[][2] = {
         {"Starting", "starting"},     {"Sensors...", "sensors"},   {"No sensors", "no-sensors"},

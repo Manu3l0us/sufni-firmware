@@ -12,6 +12,8 @@ struct sensor_view_model {
     bool shock_available;
     uint8_t imus_available;
     uint8_t imus_expected; // 0: built without IMUs
+    bool gps_expected;     // false: built without GPS
+    bool gps_ok;           // while idle: the module answered at startup, while recording: there is a position fix
 };
 
 struct idle_view_model {
@@ -26,6 +28,8 @@ struct idle_view_model {
 struct recording_view_model {
     uint32_t elapsed_seconds;
     uint16_t file_index;
+    bool battery_power;
+    uint8_t voltage_percentage;
     struct sensor_view_model sensors;
 };
 

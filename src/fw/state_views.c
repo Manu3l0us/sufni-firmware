@@ -103,6 +103,14 @@ static void draw_sensors(ssd1306_t *disp, const struct sensor_view_model *sensor
     }
 }
 
+// A pin with a check mark or cross. Nothing without GPS support.
+static void draw_gps(ssd1306_t *disp, uint32_t x, const struct sensor_view_model *sensors) {
+    if (sensors->gps_expected) {
+        ui_draw_icon(disp, x, 0, UI_ICON_GPS);
+        ui_draw_icon(disp, x + UI_ICON_SIZE + 1, 0, sensors->gps_ok ? UI_ICON_CHECK : UI_ICON_CROSS);
+    }
+}
+
 void display_idle_view(ssd1306_t *disp, const struct idle_view_model *model) {
     char text[8] = "--:--";
 
@@ -119,6 +127,8 @@ void display_idle_view(ssd1306_t *disp, const struct idle_view_model *model) {
         ui_draw_small_right(disp, 0, "USB");
         ui_draw_icon(disp, DISPLAY_WIDTH - 28, 0, UI_ICON_PLUG);
     }
+
+    draw_gps(disp, 45, &model->sensors);
 
     if (model->time_known) {
         snprintf(text, sizeof(text), "%02u:%02u", model->hour, model->minute);
@@ -141,6 +151,12 @@ void display_recording_view(ssd1306_t *disp, const struct recording_view_model *
         ssd1306_draw_square(disp, 0, 1, 7, 5);
     }
     ssd1306_draw_string(disp, 11, 0, 1, "REC");
+    draw_gps(disp, 36, &model->sensors);
+    if (model->battery_power) {
+        ui_draw_battery(disp, 63, 0, model->voltage_percentage);
+    } else {
+        ui_draw_icon(disp, 67, 0, UI_ICON_PLUG);
+    }
     snprintf(text, sizeof(text), "%05u", model->file_index);
     ui_draw_small_right(disp, 0, text);
     ui_draw_icon(disp, DISPLAY_WIDTH - 40, 0, UI_ICON_CARD);

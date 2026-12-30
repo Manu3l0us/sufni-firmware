@@ -5,6 +5,7 @@
 #include "core1_worker.h"
 #include "display.h"
 #include "fw_state.h"
+#include "helpers.h"
 #include "sensor_setup.h"
 #include "storage_queue.h"
 
@@ -28,6 +29,10 @@ static const int64_t GPS_RX_DRAIN_INTERVAL_US = -(int64_t)GPS_RX_BUFFER_SIZE * 1
 #endif
 
 enum {
+    BATTERY_INTERVAL_S = 10,
+#if HAS_GPS
+    GPS_FIX_MAX_AGE_MS = 3000,
+#endif
     TRAVEL_BUFFER_POOL_SIZE = 12,
 #if HAS_GPS
     GPS_RECORDING_BUFFER_POOL_SIZE = 24,
@@ -65,6 +70,7 @@ static uint16_t gps_count = 0;
 static repeating_timer_t gps_timer;
 static volatile bool gps_timer_running = false;
 static uint32_t gps_starvation_count = 0;
+static volatile uint32_t gps_last_fix_ms = 0; // 0: no position fix yet
 #endif
 
 #if HAS_IMU
@@ -514,6 +520,9 @@ void recording_on_gps_fix(const struct gps_telemetry *telemetry) {
 
     gps_last_satellites = telemetry->satellites;
     gps_last_epe = telemetry->epe_3d;
+    if (telemetry->fix_mode != GPS_FIX_NONE) {
+        gps_last_fix_ms = to_ms_since_boot(get_absolute_time());
+    }
 
     if (!recording_accepting_samples || state != RECORD) {
         return;
@@ -864,6 +873,24 @@ void recording_get_sensor_view(struct sensor_view_model *view) {
     view->imus_expected = (IMU_FRAME != IMU_NONE) + (IMU_FORK != IMU_NONE) + (IMU_REAR != IMU_NONE);
     view->imus_available = imu_frame.available + imu_fork.available + imu_rear.available;
 #endif
+#if HAS_GPS
+    view->gps_expected = true;
+    view->gps_ok = gps.available;
+#endif
+}
+
+static void recording_refresh_gps_view(void) {
+#if HAS_GPS
+    uint32_t last_fix_ms = gps_last_fix_ms; // set in an interrupt, so read it before the current time
+    uint32_t age_ms = to_ms_since_boot(get_absolute_time()) - last_fix_ms;
+    recording_view.sensors.gps_ok =
+        gps.available && !skip_gps_recording && last_fix_ms != 0 && age_ms <= GPS_FIX_MAX_AGE_MS;
+#endif
+}
+
+static void recording_refresh_battery_view(void) {
+    recording_view.battery_power = on_battery();
+    recording_view.voltage_percentage = battery_percentage(read_voltage());
 }
 
 // OPEN reserves the next SST file on core 1; sample buffers are owned by local static pools.
@@ -902,6 +929,8 @@ void recording_start(ssd1306_t *disp) {
     LOG("REC", "Recording to file index %d\n", index);
     recording_view = (struct recording_view_model){.file_index = (uint16_t)index};
     recording_get_sensor_view(&recording_view.sensors);
+    recording_refresh_gps_view();
+    recording_refresh_battery_view();
     display_recording_view(disp, &recording_view);
     recording_start_time = get_absolute_time();
 
@@ -954,6 +983,10 @@ static void recording_update_view(void) {
     uint32_t seconds = (uint32_t)(absolute_time_diff_us(recording_start_time, get_absolute_time()) / 1000000);
     if (seconds != recording_view.elapsed_seconds) {
         recording_view.elapsed_seconds = seconds;
+        recording_refresh_gps_view();
+        if (seconds % BATTERY_INTERVAL_S == 0) {
+            recording_refresh_battery_view();
+        }
         display_recording_view(recording_disp, &recording_view);
     }
 #endif

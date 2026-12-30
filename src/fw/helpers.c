@@ -1,6 +1,7 @@
 #include "helpers.h"
 
 #include "hardware/adc.h"
+#include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "pico/cyw43_arch.h"
 #include "pico/time.h"
@@ -22,9 +23,12 @@ float read_voltage(void) {
     cyw43_thread_enter();
     sleep_ms(1);
     adc_gpio_init(29);
-    adc_select_input(3);
     uint32_t vsys = 0;
+    // While recording, interrupts read the linear travel sensors with the same ADC.
+    uint32_t interrupts = save_and_disable_interrupts();
+    adc_select_input(3);
     for (int i = 0; i < 3; i++) { vsys += adc_read(); }
+    restore_interrupts(interrupts);
     cyw43_thread_exit();
     const float conversion_factor = 3.3f / (1 << 12);
     return vsys * conversion_factor;

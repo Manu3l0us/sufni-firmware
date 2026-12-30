@@ -12,6 +12,7 @@ enum ui_icon {
     UI_ICON_CARD,
     UI_ICON_WIFI,
     UI_ICON_PLUG,
+    UI_ICON_GPS,
 };
 
 #define UI_ICON_SIZE 8
