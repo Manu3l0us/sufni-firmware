@@ -47,6 +47,7 @@ add_executable(sufni-suspension-telemetry
     src/fw/live_watchdog_diag.c
     src/fw/sensor_setup.c
     src/fw/state_views.c
+    src/fw/ui_draw.c
     src/fw/calibration_storage.c
     src/fw/calibration_flow.c
     src/fw/sst.c

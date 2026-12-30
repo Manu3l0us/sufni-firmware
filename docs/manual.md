@@ -31,9 +31,15 @@ The DAQ has:
 - A USB port, used both for charging and for plugging the device into a computer.
 - Internally, suspension travel sensors (fork and shock), optional IMUs (frame, fork, rear), an optional GPS module, a battery, and a real-time clock.
 
-While idle, the display shows the time, the battery level, and which sensors the firmware can see right now.
+While idle, the display shows the time, the battery level, and which sensors the firmware can see right now:
 
-![idle screen](pics/screens/idle.png)
+![idle screen with labels](pics/screens/idle.png)
+
+These symbols appear on several screens:
+
+- **Check mark or cross:** the sensor or module next to it works, or doesn't.
+- **Pin:** GPS. It only appears if the firmware was built with GPS support.
+- **Battery or plug:** running from the battery, or from USB power.
 
 ## Buttons
 
@@ -58,7 +64,7 @@ When the device boots, it goes to one of three places:
 2. **USB Mass Storage** - if the device is connected to a computer over USB at boot. The microSD card appears as a removable drive on your computer. Normal recording and server functions are unavailable in this mode. To leave it, unplug USB and let the device reboot.
 3. **Idle** - the normal home screen, showing time, battery, and sensor status.
 
-The idle screen also tells you which sensors are connected. If a sensor you expect is missing, check the wiring before starting a recording. The device polls for sensors continuously while idle, so plugging one in usually shows up on the screen within a second.
+The idle screen also tells you which sensors are connected: a check mark means the sensor answers, a cross means it does not. The GPS module is only checked at startup, so restart the device after connecting one. The time shows `--:--` until the clock has been set. If a sensor you expect is missing, check the wiring before starting a recording. The device polls for sensors continuously while idle, so plugging one in usually shows up on the screen within a second.
 
 ## Calibration
 
@@ -130,9 +136,13 @@ What happens next depends on whether GPS is enabled and present:
 
 - **No GPS, or GPS not available**: recording starts immediately. The display switches to the recording screen.
 
-  ![recording](pics/screens/recording.png)
+  ![recording screen with labels](pics/screens/recording.png)
 
-  The two characters after `REC:` show which travel sensors are actually streaming to the file: `F` for fork, `S` for shock, and `.` for any sensor that was not detected at recording start.
+  The pin only appears with GPS support. A check mark means that there was a position fix within the last three seconds. A cross means that there is no fix, or that GPS was skipped. The battery level is updated every ten seconds.
+
+  The bottom row shows which sensors are being recorded: a check mark for those that were found when the recording started, a cross for those that were not. If only some of the IMUs were found, the row shows how many, for example `IMU1/2`.
+
+  If your display and an IMU are both connected over SPI, they share a bus. The screen then doesn't change while recording: the time stays at `00:00`, and the GPS and battery symbols keep showing the state at the start.
 
 - **GPS enabled and available**: the device goes to the **GPS wait** screen first.
 
@@ -140,9 +150,9 @@ What happens next depends on whether GPS is enabled and present:
 
 When you start a recording with GPS configured and available, the device first goes to the GPS wait screen and tries to acquire a stable position fix. The screen shows the current fix status so you can see progress.
 
-![gps searching](pics/screens/gps_searching.png)
+![GPS wait screen with labels](pics/screens/gps_searching.png)
 
-`SAT` is the number of satellites currently in view; `EPE` is the estimated position error in meters. The fix gets more reliable as `SAT` grows and `EPE` shrinks.
+The screen shows how many satellites are in view and the estimated accuracy in meters. The fix gets more reliable as the number of satellites grows and the accuracy value shrinks.
 
 The flow from here:
 
@@ -165,10 +175,12 @@ Do not unplug power or remove the SD card while recording. Always stop first.
 
 The screen shows what happened until you press a button. The device then returns to the idle screen, and you can record again without turning it off.
 
-- `SD ERR`: writing to the card failed. Check that the card is in properly and not full. The last seconds before the error may be missing from the file.
-- `BUF ERR`: the card was too slow and the memory filled up. Try another card.
-- `FILE ERR`: the recording couldn't be created on the card.
-- `CARD ERR`: the card doesn't respond. Check that it is in properly.
+![error screen with labels](pics/screens/error.png)
+
+- `Card error`: writing to the card failed. Check that the card is in properly and not full. The last seconds before the error may be missing from the file.
+- `Card slow`: the card was too slow and the memory filled up. Try another card.
+- `File error`: the recording couldn't be created on the card.
+- `No card`: the card doesn't respond. Check that it is in properly.
 
 ## Sleep and wake
 
@@ -186,9 +198,9 @@ To communicate with the device from a phone or computer - to download recordings
 
 1. From the idle screen, **long-press Right**. The device joins WiFi (or starts its own access point, depending on the configuration file) and brings the server up.
 
-   ![server running](pics/screens/server_on.png)
+   ![Wi-Fi screen with labels](pics/screens/server_on.png)
 
-   The subtitle reflects what a connected client is doing: `connected` for an idle client, `live` while a live preview session is active, `mgmt` while it is downloading or pushing files. With no client attached the subtitle is omitted.
+   The line below the title shows the state: `connected` once the device has joined the WiFi (or, with its own access point, once a phone or computer has joined it), `app connected` while the app is connected, for example to transfer files, and `live preview` while it shows live data.
 2. Open the companion app and connect. The device advertises itself on the network, so the app should find it automatically. If you have multiple DAQs nearby, each one shows a unique board ID so you can pick the right one.
 3. From the app you can:
    - **List, download, and manage recordings.** Once the app has downloaded and verified a recording, it can mark it as uploaded; the device then moves that file into an `uploaded/` folder on the SD card. You can also trash recordings, which moves them to a `trash/` folder.

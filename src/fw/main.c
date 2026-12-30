@@ -86,15 +86,15 @@ static void on_rec_start() {
 
     // The card may have been taken out, put back or swapped since it was last used.
     if (!storage_card_ready()) {
-        display_message_with_subtitle(&disp, "CARD ERR", "press a button");
+        display_error(&disp, "CARD ERR", "press a button");
         state = REC_ERROR;
         return;
     }
 
-    display_message(&disp, "INIT SENS");
+    display_message(&disp, "Sensors...");
     if (!calibration_apply_to_sensors(&cal_ctx)) {
         LOG("REC", "No sensors available\n");
-        display_message(&disp, "NO SENS");
+        display_message(&disp, "No sensors");
         sleep_ms(1000);
         state = IDLE;
         return;
@@ -167,7 +167,7 @@ static void show_read_errors(const struct travel_sensor *sensor, const char *mes
 static void on_rec_stop() {
     LOG("REC", "Stopping recording\n");
     state = IDLE;
-    display_message(&disp, "IDLE");
+    display_message(&disp, "Saving...");
     recording_stop();
 
     show_read_errors(&fork_sensor, "FORK ERR");
@@ -194,18 +194,18 @@ static void on_idle() {
         struct idle_view_model view_model = {
             .battery_power = battery,
             .voltage_percentage = voltage_percentage,
+            .time_known = tz_tm.tm_year >= 2020 - 1900, // the clock starts in 2000 until it has been set
             .hour = (uint8_t)tz_tm.tm_hour,
             .minute = (uint8_t)tz_tm.tm_min,
-            .fork_available = fork_sensor.check_availability(&fork_sensor),
-            .shock_available = shock_sensor.check_availability(&shock_sensor),
-#if HAS_IMU
-            .imu_frame_available = imu_sensor_available(&imu_frame),
-            .imu_fork_available = imu_sensor_available(&imu_fork),
-#else
-            .imu_frame_available = false,
-            .imu_fork_available = false,
-#endif
         };
+        fork_sensor.check_availability(&fork_sensor);
+        shock_sensor.check_availability(&shock_sensor);
+#if HAS_IMU
+        imu_sensor_available(&imu_frame);
+        imu_sensor_available(&imu_fork);
+        imu_sensor_available(&imu_rear);
+#endif
+        recording_get_sensor_view(&view_model.sensors);
 
         display_idle_view(&disp, &view_model);
     }
@@ -215,20 +215,20 @@ static void on_sleep() {
     LOG("POWER", "Entering sleep mode\n");
     log_close();
     sleep_run_from_xosc();
-    display_message(&disp, "SLEEP.");
+    display_message(&disp, "Sleep.");
 
 #if PICO_RP2040
     clocks_hw->sleep_en0 = CLOCKS_SLEEP_EN0_CLK_RTC_RTC_BITS;
     clocks_hw->sleep_en1 = 0x0;
 #endif
-    display_message(&disp, "SLEEP..");
+    display_message(&disp, "Sleep..");
 
 #if PICO_RP2040
     scb_hw->scr = power_state.scb_orig | M0PLUS_SCR_SLEEPDEEP_BITS;
 #else
     scb_hw->scr = power_state.scb_orig | M33_SCR_SLEEPDEEP_BITS;
 #endif
-    display_message(&disp, "SLEEP...");
+    display_message(&disp, "Sleep...");
 
     disable_button(BUTTON_LEFT, false);
     disable_button(BUTTON_RIGHT, true);
@@ -273,25 +273,17 @@ static void on_rec_error() { tight_loop_contents(); }
 static const char *tcp_session_status_subtitle(enum network_client_status client_status) {
     switch (client_status) {
         case NETWORK_CLIENT_CONNECTED:
-            return "connected";
+            return "connected"; // to the network, or a device joined ours. The app comes after that.
         case NETWORK_CLIENT_LIVE:
-            return "live";
+            return "live preview";
         case NETWORK_CLIENT_MANAGEMENT:
-            return "mgmt";
+            return "app connected";
         default:
-            return NULL;
+            return "not connected";
     }
 }
 
-static void display_tcp_session_status(const char *ready_message, const char *subtitle) {
-    if (subtitle != NULL) {
-        display_message_with_subtitle(&disp, ready_message, subtitle);
-    } else {
-        display_message(&disp, ready_message);
-    }
-}
-
-static void run_tcp_session(const char *ready_message) {
+static void run_tcp_session(void) {
     struct core1_network_session_config session_request = {
         .run_ntp = true,
         .enable_mdns = true,
@@ -304,9 +296,9 @@ static void run_tcp_session(const char *ready_message) {
 
     tcp_session_stop_requested = false;
     session_request.config_snapshot = config;
-    display_message(&disp, "CONNECT");
+    display_message(&disp, "Connecting");
     if (!core1_request_network_session_start(&session_request, &request_generation)) {
-        display_message(&disp, "SRV BUSY");
+        display_message(&disp, "Wi-Fi busy");
         sleep_ms(1000);
         state = IDLE;
         return;
@@ -319,14 +311,14 @@ static void run_tcp_session(const char *ready_message) {
             session_status.request_generation == request_generation) {
             if (!session_running && session_status.phase == NETWORK_SESSION_PHASE_RUNNING) {
                 displayed_client_status = session_status.client_status;
-                display_tcp_session_status(ready_message, tcp_session_status_subtitle(displayed_client_status));
+                display_wifi_view(&disp, tcp_session_status_subtitle(displayed_client_status));
                 session_running = true;
             }
 
             if (session_running && session_status.phase == NETWORK_SESSION_PHASE_RUNNING) {
                 if (session_status.client_status != displayed_client_status) {
                     displayed_client_status = session_status.client_status;
-                    display_tcp_session_status(ready_message, tcp_session_status_subtitle(displayed_client_status));
+                    display_wifi_view(&disp, tcp_session_status_subtitle(displayed_client_status));
                 }
             }
 
@@ -351,7 +343,7 @@ static void run_tcp_session(const char *ready_message) {
     }
 
     if (startup_failed) {
-        display_message(&disp, session_status.error_code == NETWORK_SESSION_ERR_WIFI_START ? "CONN ERR" : "SRV ERR");
+        display_message(&disp, session_status.error_code == NETWORK_SESSION_ERR_WIFI_START ? "No Wi-Fi" : "Wi-Fi error");
         sleep_ms(1000);
     }
 
@@ -359,7 +351,7 @@ static void run_tcp_session(const char *ready_message) {
     state = IDLE;
 }
 
-static void on_serve_tcp() { run_tcp_session("SERVER ON"); }
+static void on_serve_tcp() { run_tcp_session(); }
 
 static void (*state_handlers[STATES_COUNT])() = {
     on_idle,      /* IDLE */

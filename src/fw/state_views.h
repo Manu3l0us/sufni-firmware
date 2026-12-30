@@ -6,18 +6,40 @@
 
 #include "ssd1306.h"
 
+// Which sensors answer. The IMUs are counted because up to three can be fitted.
+struct sensor_view_model {
+    bool fork_available;
+    bool shock_available;
+    uint8_t imus_available;
+    uint8_t imus_expected; // 0: built without IMUs
+    bool gps_expected;     // false: built without GPS
+    bool gps_ok;           // while idle: the module answered at startup, while recording: there is a position fix
+};
+
 struct idle_view_model {
     bool battery_power;
     uint8_t voltage_percentage;
+    bool time_known;
     uint8_t hour;
     uint8_t minute;
-    bool fork_available;
-    bool shock_available;
-    bool imu_frame_available;
-    bool imu_fork_available;
+    struct sensor_view_model sensors;
 };
 
+struct recording_view_model {
+    uint32_t elapsed_seconds;
+    uint16_t file_index;
+    bool battery_power;
+    uint8_t voltage_percentage;
+    struct sensor_view_model sensors;
+};
+
+void display_message(ssd1306_t *disp, const char *message);
+void display_message_with_subtitle(ssd1306_t *disp, const char *message, const char *subtitle);
+// Explains an error code such as "SD ERR". The hint at the bottom says what to do next.
+void display_error(ssd1306_t *disp, const char *code, const char *hint);
+void display_wifi_view(ssd1306_t *disp, const char *status);
 void display_gps_wait_view(ssd1306_t *disp, bool fix_ready, uint8_t satellites, float epe);
 void display_idle_view(ssd1306_t *disp, const struct idle_view_model *model);
+void display_recording_view(ssd1306_t *disp, const struct recording_view_model *model);
 
 #endif // STATE_VIEWS_H

@@ -30,3 +30,4 @@ Thumbs.db
 
 # Host tests
 tests/host/out/
+tests/screens/out/
