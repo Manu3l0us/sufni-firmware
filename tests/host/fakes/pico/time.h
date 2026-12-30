@@ -8,6 +8,8 @@ absolute_time_t make_timeout_time_ms(uint32_t ms);
 int64_t absolute_time_diff_us(absolute_time_t from, absolute_time_t to);
 void sleep_ms(uint32_t ms);
 uint64_t time_us_64(void);
+static inline uint32_t time_us_32(void) { return (uint32_t)time_us_64(); }
+static inline bool time_reached(absolute_time_t t) { return time_us_64() >= t; }
 
 typedef struct repeating_timer repeating_timer_t;
 typedef bool (*repeating_timer_callback_t)(repeating_timer_t *timer);

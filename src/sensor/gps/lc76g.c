@@ -58,7 +58,7 @@ void lc76g_rx_disable(struct gps_sensor *g) {
 bool lc76g_rx_is_enabled(void) { return s_rx_enabled; }
 
 // Send a command and wait for an expected ACK
-static bool lc76g_send_cmd_wait(struct gps_sensor *g, const char *cmd, ack_type_t ack_type, uint16_t pair_cmd_id,
+static bool lc76g_send_cmd_once(struct gps_sensor *g, const char *cmd, ack_type_t ack_type, uint16_t pair_cmd_id,
                                 uint32_t timeout_ms) {
     s_expected_ack = ack_type;
     s_expected_pair_cmd = pair_cmd_id;
@@ -79,6 +79,26 @@ static bool lc76g_send_cmd_wait(struct gps_sensor *g, const char *cmd, ack_type_
         LOG("GPS", "CMD '%s' result=%d\n", cmd, s_ack_result);
     }
     return (s_ack_result == 0);
+}
+
+#define ACK_RESULT_NONE         -1
+#define ACK_RESULT_NOT_EXECUTED 2
+#define CMD_ATTEMPTS            5
+#define CMD_RETRY_DELAY_MS      50
+
+// While the module is busy, for example right after saving, it refuses commands or misses them completely.
+static bool lc76g_send_cmd_wait(struct gps_sensor *g, const char *cmd, ack_type_t ack_type, uint16_t pair_cmd_id,
+                                uint32_t timeout_ms) {
+    for (int i = 0; i < CMD_ATTEMPTS; i++) {
+        if (lc76g_send_cmd_once(g, cmd, ack_type, pair_cmd_id, timeout_ms)) {
+            return true;
+        }
+        if (s_ack_result != ACK_RESULT_NONE && s_ack_result != ACK_RESULT_NOT_EXECUTED) {
+            return false;
+        }
+        sleep_ms(CMD_RETRY_DELAY_MS);
+    }
+    return false;
 }
 
 // Act on received messages recognized by lwgps
@@ -144,6 +164,33 @@ static void lc76g_on_statement(lwgps_statement_t stat) {
     }
 }
 
+// The module only accepts these fix intervals. Its default is 1000 ms.
+static uint16_t supported_interval_ms(uint16_t interval_ms) {
+    static const uint16_t supported[] = {1000, 500, 250, 200, 125, 100};
+    const size_t count = sizeof(supported) / sizeof(supported[0]);
+
+    // Rather a bit faster than slower
+    for (size_t i = 0; i < count; i++) {
+        if (supported[i] <= interval_ms) {
+            return supported[i];
+        }
+    }
+    return supported[count - 1];
+}
+
+// The module may still be starting up, so ask more than once.
+#define DETECT_ATTEMPTS   8
+#define DETECT_TIMEOUT_MS 300
+
+static bool lc76g_detect(struct gps_sensor *g) {
+    for (int i = 0; i < DETECT_ATTEMPTS; i++) {
+        if (lc76g_send_cmd_once(g, "PAIR002", ACK_PAIR, 2, DETECT_TIMEOUT_MS)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Public API
 
 // Setup communication with the unit
@@ -168,12 +215,14 @@ void lc76g_init(struct gps_sensor *g) {
 
     sleep_ms(100);
 
-    g->available = true;
+    g->available = lc76g_detect(g);
+    if (!g->available) {
+        LOG("GPS", "Init failed: no response\n");
+    }
 }
 
-// Setup the unit to the expected configuration on every start
-bool lc76g_configure(struct gps_sensor *g, uint16_t fix_interval_ms, bool gps_en, bool glonass_en, bool galileo_en,
-                     bool bds_en, bool qzss_en) {
+static bool lc76g_send_configuration(struct gps_sensor *g, uint16_t fix_interval_ms, bool gps_en, bool glonass_en,
+                                     bool galileo_en, bool bds_en, bool qzss_en) {
     char cmd[64];
 
     LOG("GPS", "Configure: fix=%dms gps=%d glo=%d gal=%d bds=%d qzss=%d\n", fix_interval_ms, gps_en, glonass_en,
@@ -245,6 +294,18 @@ bool lc76g_configure(struct gps_sensor *g, uint16_t fix_interval_ms, bool gps_en
 
     LOG("GPS", "Configuration complete\n");
     return true;
+}
+
+// Setup the unit to the expected configuration on every start
+bool lc76g_configure(struct gps_sensor *g, uint16_t fix_interval_ms, bool gps_en, bool glonass_en, bool galileo_en,
+                     bool bds_en, bool qzss_en) {
+    if (!g->available) {
+        return false;
+    }
+    // Without its configuration the module never reports a position in the format we read.
+    g->available = lc76g_send_configuration(g, supported_interval_ms(fix_interval_ms), gps_en, glonass_en, galileo_en,
+                                            bds_en, qzss_en);
+    return g->available;
 }
 
 #define GPS_PROCESS_MAX_BYTES 512
