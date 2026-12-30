@@ -160,6 +160,73 @@ static void stuck_bus_does_not_freeze_the_device(void) {
     CHECK(fork_sensor.check_availability(&fork_sensor));
 }
 
+// Zero position 1000, PWM output, 2 LSB hysteresis, 4x slow filter, 6 LSB fast filter threshold
+static void check_encoder_settings(void) {
+    CHECK_INT(encoder->regs[1] << 8 | encoder->regs[2], 1000);
+    CHECK_INT(encoder->regs[7], 0x06);
+    CHECK_INT(encoder->regs[8], 0x28);
+}
+
+static void start_sets_up_the_encoder(void) {
+    encoder->regs[7] = 0x20; // watchdog and PWM frequency are left alone
+    encoder->regs[8] = 0xc0;
+    CHECK(fork_sensor.start(&fork_sensor, 1000, false));
+    CHECK_INT(encoder->regs[7], 0x26);
+    CHECK_INT(encoder->regs[8], 0xe8);
+}
+
+static void start_survives_a_bus_that_gets_stuck_at_any_point(void) {
+    for (int transfer = 1; transfer <= 30; transfer++) {
+        fakes_reset();
+        encoder->angle = 1500;
+        encoder->stuck_after = transfer;
+        CHECK(fork_sensor.start(&fork_sensor, 1000, false));
+        encoder->stuck_after = 0;
+        check_encoder_settings();
+        CHECK_INT(travel_sensor_sample(&fork_sensor), 500);
+    }
+}
+
+static void start_reports_an_encoder_lost_at_any_point(void) {
+    int transfer = 1;
+    for (; transfer <= 30; transfer++) {
+        fakes_reset();
+        encoder->lost_after = transfer;
+        bool started = fork_sensor.start(&fork_sensor, 1000, false);
+        if (encoder->connected) {
+            break; // start needs fewer transfers than this
+        }
+        CHECK(!started);
+        CHECK(!fork_sensor.available);
+    }
+    CHECK(transfer > 5 && transfer <= 30);
+}
+
+static void start_gives_up_on_a_bus_that_stays_stuck(void) {
+    encoder->stuck = encoder->stays_stuck = true;
+    CHECK(!fork_sensor.start(&fork_sensor, 1000, false));
+    CHECK(!fork_sensor.available);
+}
+
+static void calibration_never_uses_a_failed_read(void) {
+    for (int transfer = 1; transfer <= 30; transfer++) {
+        for (int stuck = 0; stuck <= 1; stuck++) {
+            fakes_reset();
+            encoder->angle = 1000;
+            *(stuck ? &encoder->stuck_after : &encoder->lost_after) = transfer;
+            fork_sensor.calibrate_expanded(&fork_sensor);
+            CHECK(fork_sensor.baseline == 1000 || fork_sensor.baseline == 0xffff);
+            if (fork_sensor.baseline == 0xffff) {
+                continue;
+            }
+            encoder->angle = 1300;
+            fork_sensor.calibrate_compressed(&fork_sensor);
+            CHECK(fork_sensor.baseline == 1000 || fork_sensor.baseline == 0xffff);
+            CHECK(!fork_sensor.inverted);
+        }
+    }
+}
+
 void travel_tests(void) {
     RUN(linear_measures_from_baseline);
     RUN(linear_below_baseline_reads_zero);
@@ -176,4 +243,9 @@ void travel_tests(void) {
     RUN(failed_reads_repeat_last_value);
     RUN(reconnected_encoder_gets_its_zero_back);
     RUN(stuck_bus_does_not_freeze_the_device);
+    RUN(start_sets_up_the_encoder);
+    RUN(start_survives_a_bus_that_gets_stuck_at_any_point);
+    RUN(start_reports_an_encoder_lost_at_any_point);
+    RUN(start_gives_up_on_a_bus_that_stays_stuck);
+    RUN(calibration_never_uses_a_failed_read);
 }

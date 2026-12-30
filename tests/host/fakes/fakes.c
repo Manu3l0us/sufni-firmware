@@ -206,6 +206,17 @@ uint fake_i2c_baudrate[2];
 uint i2c_set_baudrate(i2c_inst_t *i2c, uint baudrate) { return fake_i2c_baudrate[i2c->index] = baudrate; }
 uint i2c_init(i2c_inst_t *i2c, uint baudrate) { return i2c_set_baudrate(i2c, baudrate); }
 
+// Lets the cable or the bus fail in the middle of a sequence.
+static void count_transfer(struct fake_as5600 *dev) {
+    if (dev->stuck_after > 0 && --dev->stuck_after == 0) {
+        dev->stuck = true;
+    }
+    if (dev->lost_after > 0 && --dev->lost_after == 0) {
+        dev->connected = false;
+        memset(dev->regs, 0, sizeof(dev->regs));
+    }
+}
+
 static void check_not_stuck(const struct fake_as5600 *dev) {
     if (dev->stuck) {
         fprintf(stderr, "a blocking I2C call would freeze the device\n");
@@ -213,10 +224,8 @@ static void check_not_stuck(const struct fake_as5600 *dev) {
     }
 }
 
-int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop) {
+static int write_transfer(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len) {
     struct fake_as5600 *dev = &fake_as5600[i2c->index];
-    (void)nostop;
-    check_not_stuck(dev);
     if (i2c == i2c0 && addr == 0x6b && len > 0) {
         return lsm6dso_transfer(src, NULL, len);
     }
@@ -228,10 +237,8 @@ int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t
     return (int)len;
 }
 
-int i2c_read_blocking(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop) {
+static int read_transfer(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len) {
     struct fake_as5600 *dev = &fake_as5600[i2c->index];
-    (void)nostop;
-    check_not_stuck(dev);
     if (i2c == i2c0 && addr == 0x6b) {
         return lsm6dso_transfer(NULL, dst, len);
     }
@@ -242,28 +249,44 @@ int i2c_read_blocking(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, b
     return (int)len;
 }
 
+int i2c_write_blocking(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop) {
+    (void)nostop;
+    count_transfer(&fake_as5600[i2c->index]);
+    check_not_stuck(&fake_as5600[i2c->index]);
+    return write_transfer(i2c, addr, src, len);
+}
+
+int i2c_read_blocking(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop) {
+    (void)nostop;
+    count_transfer(&fake_as5600[i2c->index]);
+    check_not_stuck(&fake_as5600[i2c->index]);
+    return read_transfer(i2c, addr, dst, len);
+}
+
 int i2c_write_timeout_bounded_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop,
                                  uint timeout_us) {
-    (void)timeout_us;
+    (void)timeout_us, (void)nostop;
+    count_transfer(&fake_as5600[i2c->index]);
     if (fake_as5600[i2c->index].stuck) {
         return PICO_ERROR_TIMEOUT;
     }
-    return i2c_write_blocking(i2c, addr, src, len, nostop);
+    return write_transfer(i2c, addr, src, len);
 }
 
 int i2c_read_timeout_bounded_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop,
                                 uint timeout_us) {
-    (void)timeout_us;
+    (void)timeout_us, (void)nostop;
+    count_transfer(&fake_as5600[i2c->index]);
     if (fake_as5600[i2c->index].stuck) {
         return PICO_ERROR_TIMEOUT;
     }
-    return i2c_read_blocking(i2c, addr, dst, len, nostop);
+    return read_transfer(i2c, addr, dst, len);
 }
 
 bool i2c_recover_bus(i2c_inst_t *i2c, uint sda_gpio, uint scl_gpio, uint baudrate, uint pulse_count, uint delay_us) {
     (void)sda_gpio, (void)scl_gpio, (void)baudrate, (void)pulse_count, (void)delay_us;
     fake_as5600[i2c->index].recoveries++;
-    fake_as5600[i2c->index].stuck = false;
+    fake_as5600[i2c->index].stuck = fake_as5600[i2c->index].stays_stuck;
     return fake_as5600[i2c->index].connected;
 }
 
