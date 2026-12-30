@@ -540,7 +540,7 @@ The firmware supports many hardware configurations via cmake cache variables. `g
 | pico-as5600                      | `external/` | AS5600 rotary encoder driver                                  |
 | pico-ssd1306                     | `external/` | SSD1306 OLED display driver (I2C and SPI)                     |
 | lwgps                            | `external/` | Lightweight GPS NMEA parser (forked for Quectel PQTM support) |
-| Pico SDK 2.2.0                   | System      | RP2040/RP2350 HAL, WiFi, lwIP, TinyUSB                        |
+| Pico SDK 2.3.1                   | System      | RP2040/RP2350 HAL, WiFi, lwIP, TinyUSB                        |
 | Pico Extras                      | System      | Sleep, AON timer                                              |
 
 ## SD card filesystem layout
@@ -566,7 +566,7 @@ The `CONFIG` file is a plain-text `key=value` file (one entry per line, `=` deli
 
 | Key                  | Default          | Max size  | Description                                                                   |
 | -------------------- | ---------------- | --------- | ----------------------------------------------------------------------------- |
-| `WIFI_MODE`          | `STA`            | enum      | WiFi mode: `STA` (join existing network) or `AP` (create access point)        |
+| `WIFI_MODE`          | `AP`             | enum      | WiFi mode: `STA` (join existing network) or `AP` (create access point)        |
 | `STA_SSID`           | `sst`            | 33 bytes  | SSID for station mode (also accepted as `SSID` for backwards compatibility)   |
 | `STA_PSK`            | `changemeplease` | 64 bytes  | Password for station mode (also accepted as `PSK`)                            |
 | `AP_SSID`            | `SufniDAQ`       | 33 bytes  | SSID when in AP mode                                                          |
