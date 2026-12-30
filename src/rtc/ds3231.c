@@ -47,3 +47,28 @@ bool ds3231_set_datetime(struct ds3231 *d, const struct tm *tm) {
 
     return (*d->i2c_write)(d->pio, d->sm, 0x68, buf, sizeof(buf)) >= 0;
 }
+
+#define REG_STATUS           0x0F
+#define STATUS_CLOCK_STOPPED 0x80 // OSF
+
+static bool read_status(struct ds3231 *d, uint8_t *status) {
+    uint8_t reg = REG_STATUS;
+    return (*d->i2c_write)(d->pio, d->sm, 0x68, &reg, 1) >= 0 && (*d->i2c_read)(d->pio, d->sm, 0x68, status, 1) >= 0;
+}
+
+bool ds3231_has_stopped(struct ds3231 *d) {
+    uint8_t status;
+    return read_status(d, &status) && (status & STATUS_CLOCK_STOPPED);
+}
+
+bool ds3231_clear_stopped(struct ds3231 *d) {
+    uint8_t status;
+    if (!read_status(d, &status)) {
+        return false;
+    }
+    if (!(status & STATUS_CLOCK_STOPPED)) {
+        return true;
+    }
+    uint8_t buf[2] = {REG_STATUS, status & (uint8_t)~STATUS_CLOCK_STOPPED};
+    return (*d->i2c_write)(d->pio, d->sm, 0x68, buf, sizeof(buf)) >= 0;
+}

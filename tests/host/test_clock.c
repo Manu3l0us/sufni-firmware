@@ -6,7 +6,8 @@
 
 // A DS3231 that can fail its next transfers
 static struct {
-    uint8_t regs[7];
+    uint8_t regs[16];
+    uint8_t pointer;
     int writes;
     int failing_writes; // reported as failed
     int lost_writes;    // reported as fine, but the time doesn't change
@@ -27,7 +28,13 @@ static time_t get_now(void) {
 static int chip_write(PIO pio, uint sm, uint8_t addr, const uint8_t *data, uint len) {
     CHECK_INT(addr, 0x68);
     if (len == 1) {
-        return 0; // selects a register for reading
+        chip.pointer = data[0];
+        return chip.failing_writes > 0 ? -1 : 0;
+    }
+    if (data[0] == 0x0f) {
+        CHECK_INT(len, 2);
+        chip.regs[0x0f] = data[1];
+        return 0;
     }
     CHECK_INT(len, 8);
     chip.writes++;
@@ -53,7 +60,7 @@ static int chip_read(PIO pio, uint sm, uint8_t addr, uint8_t *data, uint len) {
         chip.failing_reads--;
         return -1;
     }
-    memcpy(data, chip.regs, len);
+    memcpy(data, chip.regs + chip.pointer, len);
     return 0;
 }
 
@@ -117,9 +124,31 @@ static void time_set_during_a_write_is_not_lost(void) {
     CHECK(chip_shows("2027-01-01 00:59:59"));
 }
 
+static void stopped_clock_is_reported_until_it_is_set(void) {
+    setup();
+    CHECK(!ds3231_has_stopped(&rtc));
+    chip.regs[0x0f] = 0x88; // stopped, 32 kHz output on
+    CHECK(ds3231_has_stopped(&rtc));
+
+    chip.lost_writes = 3; // the time couldn't be set
+    clock_save_request();
+    clock_save_service(&rtc, get_now);
+    CHECK(ds3231_has_stopped(&rtc));
+
+    clock_save_request();
+    clock_save_service(&rtc, get_now);
+    CHECK(!ds3231_has_stopped(&rtc));
+    CHECK_INT(chip.regs[0x0f], 0x08); // the other settings stay
+
+    chip.regs[0x0f] = 0x80;
+    chip.failing_reads = 1;
+    CHECK(!ds3231_has_stopped(&rtc)); // a missing clock is not a stopped one
+}
+
 void clock_tests(void) {
     RUN(clock_is_saved_once_per_request);
     RUN(failed_clock_write_is_repeated);
     RUN(missing_clock_is_given_up);
     RUN(time_set_during_a_write_is_not_lost);
+    RUN(stopped_clock_is_reported_until_it_is_set);
 }

@@ -37,7 +37,7 @@ void clock_save_service(struct ds3231 *rtc, time_t (*now)(void)) {
     __dmb();
 
     for (int attempt = 0; attempt < CLOCK_SAVE_ATTEMPTS; attempt++) {
-        if (save_time(rtc, now())) {
+        if (save_time(rtc, now()) && ds3231_clear_stopped(rtc)) {
             return;
         }
     }
