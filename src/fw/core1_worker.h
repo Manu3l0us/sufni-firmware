@@ -24,4 +24,8 @@ bool core1_request_mode(enum core1_mode mode);
 bool core1_wait_for_event(enum core1_dispatch_event expected_event, int32_t *event_data);
 enum core1_mode core1_get_mode(void);
 
+// Core 1 has to sleep too, otherwise the chip stays awake. Only call this while core 1 has nothing to do.
+void core1_pause(void);
+void core1_resume(void);
+
 #endif // CORE1_WORKER_H

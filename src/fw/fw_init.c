@@ -150,13 +150,17 @@ static void init_config(ssd1306_t *disp) {
         (unsigned)config.temperature_period_seconds);
 }
 
-static void init_runtime(void) {
+void init_wifi_chip(void) {
     if (wifi_chip_start(config.country)) {
         setup_ntp(config.ntp_server);
         LOG("INIT", "WiFi initialized, country=%d\n", config.country);
     } else {
         LOG("INIT", "WiFi chip doesn't answer\n"); // everything else works without it
     }
+}
+
+static void init_runtime(void) {
+    init_wifi_chip();
     setenv("TZ", config.timezone, 1);
     tzset();
     LOG("INIT", "timezone=%s\n", config.timezone);

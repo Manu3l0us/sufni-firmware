@@ -31,6 +31,13 @@ bool wifi_chip_start(uint32_t country) {
     return true;
 }
 
+void wifi_chip_stop(void) {
+    if (wifi_chip_running) {
+        wifi_chip_running = false;
+        cyw43_arch_deinit(); // also switches the chip off
+    }
+}
+
 bool wifi_chip_works(void) { return wifi_chip_running; }
 
 bool on_battery(void) {

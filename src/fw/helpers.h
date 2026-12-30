@@ -10,6 +10,7 @@ void soft_reset(void);
 
 // Starts the Wi-Fi chip and checks that it answers. It also tells whether USB power is connected.
 bool wifi_chip_start(uint32_t country);
+void wifi_chip_stop(void);
 bool wifi_chip_works(void);
 
 // Without a working Wi-Fi chip, this can't be measured and is assumed to be true.
