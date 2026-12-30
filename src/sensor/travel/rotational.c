@@ -13,16 +13,30 @@
 #define I2C_RECOVERY_PULSE_COUNT 9u
 #define I2C_RECOVERY_DELAY_US    5u
 
-// The as5600 library ignores I2C errors and waits forever on a stuck bus, so everything that runs while riding uses
-// these registers directly.
+// The as5600 library ignores I2C errors and waits forever on a stuck bus, so only its constants are used here.
 #define AS5600_ADDRESS        0x36
 #define AS5600_I2C_TIMEOUT_US 1000u
 #define AS5600_REG_ZPOS       0x01
+#define AS5600_REG_CONF_U     0x07
+#define AS5600_REG_CONF_L     0x08
 #define AS5600_REG_STATUS     0x0b
+#define AS5600_REG_RAW_ANGLE  0x0c
 #define AS5600_REG_ANGLE      0x0e
 
 #define AS5600_STATUS_MASK      0x38 // magnet too strong, too weak, detected
 #define AS5600_STATUS_MAGNET_OK 0x20
+
+#define AS5600_WRITE_DELAY_MS 2 // the encoder needs time between writes to its position registers
+#define START_ATTEMPTS        5
+#define START_RETRY_DELAY_MS  20
+
+// Fast and slow filter in the upper byte, output and hysteresis in the lower byte
+#define CONF_U_MASK 0x1f
+#define CONF_L_MASK 0x3c
+// 0.55 ms step response delay, 0.03 RMS output noise. TODO: experiment with fast filter.
+#define CONF_U_VALUE (FAST_FILTER_THRESHOLD_6_LSB << 2 | SLOW_FILTER_4x)
+// PWM powers down the DAC, which we don't need. The hysteresis helps with those 1-quanta-high rapid spikes.
+#define CONF_L_VALUE (OUTPUT_PWM << 4 | HYSTERESIS_2_LSB << 2)
 
 static bool rotational_sensor_recover_bus(struct travel_sensor *sensor) {
     return i2c_recover_bus(sensor->comm.i2c.instance, sensor->comm.i2c.sda_gpio, sensor->comm.i2c.scl_gpio,
@@ -46,19 +60,72 @@ static bool rotational_sensor_read_registers(struct travel_sensor *sensor, uint8
                (int)size);
 }
 
+static bool rotational_sensor_write_register(struct travel_sensor *sensor, uint8_t reg, uint8_t value) {
+    uint8_t data[2] = {reg, value};
+
+    return rotational_sensor_check_result(sensor,
+                                          i2c_write_timeout_bounded_us(sensor->comm.i2c.instance, AS5600_ADDRESS, data,
+                                                                       sizeof(data), false, AS5600_I2C_TIMEOUT_US),
+                                          sizeof(data));
+}
+
+static bool rotational_sensor_read_angle(struct travel_sensor *sensor, uint8_t reg, uint16_t *angle) {
+    uint8_t data[2];
+
+    if (!rotational_sensor_read_registers(sensor, reg, data, sizeof(data))) {
+        return false;
+    }
+    *angle = (uint16_t)((data[0] << 8 | data[1]) & 0x0fff);
+    return true;
+}
+
+// Unlike the angles, the position registers are read one byte at a time.
+static bool rotational_sensor_read_zero(struct travel_sensor *sensor, uint16_t *zero) {
+    uint8_t high;
+    uint8_t low;
+
+    if (!rotational_sensor_read_registers(sensor, AS5600_REG_ZPOS, &high, 1) ||
+        !rotational_sensor_read_registers(sensor, AS5600_REG_ZPOS + 1, &low, 1)) {
+        return false;
+    }
+    *zero = (uint16_t)((high << 8 | low) & 0x0fff);
+    return true;
+}
+
+static bool rotational_sensor_write_zero(struct travel_sensor *sensor, uint16_t zero) {
+    uint16_t stored;
+
+    if (!rotational_sensor_write_register(sensor, AS5600_REG_ZPOS, zero >> 8)) {
+        return false;
+    }
+    sleep_ms(AS5600_WRITE_DELAY_MS);
+    if (!rotational_sensor_write_register(sensor, AS5600_REG_ZPOS + 1, zero & 0xff)) {
+        return false;
+    }
+    sleep_ms(AS5600_WRITE_DELAY_MS);
+    return rotational_sensor_read_zero(sensor, &stored) && stored == zero;
+}
+
+static bool rotational_sensor_change_register(struct travel_sensor *sensor, uint8_t reg, uint8_t mask, uint8_t value) {
+    uint8_t current;
+
+    return rotational_sensor_read_registers(sensor, reg, &current, 1) &&
+           rotational_sensor_write_register(sensor, reg, (current & ~mask) | value);
+}
+
+static bool rotational_sensor_configure(struct travel_sensor *sensor) {
+    return rotational_sensor_write_zero(sensor, sensor->baseline) &&
+           rotational_sensor_change_register(sensor, AS5600_REG_CONF_L, CONF_L_MASK, CONF_L_VALUE) &&
+           rotational_sensor_change_register(sensor, AS5600_REG_CONF_U, CONF_U_MASK, CONF_U_VALUE);
+}
+
 // An encoder that lost power has forgotten its zero position. Write it back one byte per sample, because the encoder
 // needs time between writes.
 static void rotational_sensor_restore_zero(struct travel_sensor *sensor) {
-    uint8_t data[2] = {AS5600_REG_ZPOS, sensor->baseline >> 8};
+    bool high_byte = sensor->zero_writes_pending != 1;
 
-    if (sensor->zero_writes_pending == 1) {
-        data[0] = AS5600_REG_ZPOS + 1;
-        data[1] = sensor->baseline & 0xff;
-    }
-    if (rotational_sensor_check_result(sensor,
-                                       i2c_write_timeout_bounded_us(sensor->comm.i2c.instance, AS5600_ADDRESS, data, 2,
-                                                                    false, AS5600_I2C_TIMEOUT_US),
-                                       2)) {
+    if (rotational_sensor_write_register(sensor, high_byte ? AS5600_REG_ZPOS : AS5600_REG_ZPOS + 1,
+                                         high_byte ? sensor->baseline >> 8 : sensor->baseline & 0xff)) {
         sensor->zero_writes_pending--;
     } else {
         sensor->zero_writes_pending = 2;
@@ -82,30 +149,27 @@ static bool rotational_sensor_check_availability(struct travel_sensor *sensor) {
 }
 
 static bool rotational_sensor_start(struct travel_sensor *sensor, uint16_t baseline, bool inverted) {
-    if (!sensor->check_availability(sensor)) {
-        return false;
-    }
-
     sensor->baseline = baseline;
     sensor->inverted = inverted;
     sensor->zero_writes_pending = 0;
     sensor->last_value = 0xffff;
     sensor->read_errors = 0;
 
-    as5600_set_start_position(sensor->comm.i2c.instance, baseline);
-    // Power down tha DAC, we don't need it.
-    as5600_conf_set_output(sensor->comm.i2c.instance, OUTPUT_PWM);
-    // Helps with those 1-quanta-high rapid spikes.
-    as5600_conf_set_hysteresis(sensor->comm.i2c.instance, HYSTERESIS_2_LSB);
-    // 0.55 ms step response delay, 0.03 RMS output noise.
-    as5600_conf_set_slow_filter(sensor->comm.i2c.instance, SLOW_FILTER_4x);
-    // TODO: experiment with fast filter.
-    as5600_conf_set_fast_filter_threshold(sensor->comm.i2c.instance, FAST_FILTER_THRESHOLD_6_LSB);
-    return true;
+    // A single bad contact shouldn't cost the whole recording.
+    for (int attempt = 0; attempt < START_ATTEMPTS; attempt++) {
+        if (attempt > 0) {
+            sleep_ms(START_RETRY_DELAY_MS);
+        }
+        if (sensor->check_availability(sensor) && rotational_sensor_configure(sensor)) {
+            return true;
+        }
+    }
+    sensor->available = false;
+    return false;
 }
 
 static uint16_t rotational_sensor_measure(struct travel_sensor *sensor) {
-    uint8_t data[2];
+    uint16_t value;
 
     if (!sensor->available) {
         return 0xffff;
@@ -114,35 +178,36 @@ static uint16_t rotational_sensor_measure(struct travel_sensor *sensor) {
         rotational_sensor_restore_zero(sensor);
         return 0xffff;
     }
-    if (!rotational_sensor_read_registers(sensor, AS5600_REG_ANGLE, data, sizeof(data))) {
+    if (!rotational_sensor_read_angle(sensor, AS5600_REG_ANGLE, &value)) {
         sensor->zero_writes_pending = 2;
         return 0xffff;
     }
 
-    uint16_t value = (uint16_t)((data[0] << 8 | data[1]) & 0x0fff);
     return sensor->inverted ? (4096 - value) & 0x0fff : value;
 }
 
 static void rotational_sensor_calibrate_expanded(struct travel_sensor *sensor) {
-    sensor->baseline = 0xffff;
+    uint16_t angle;
 
-    if (sensor->check_availability(sensor)) {
-        sensor->baseline = as5600_get_raw_angle(sensor->comm.i2c.instance);
-        if (sensor->baseline == 0xffff) {
-            return;
-        }
-        as5600_set_start_position(sensor->comm.i2c.instance, sensor->baseline);
+    sensor->baseline = 0xffff;
+    if (sensor->check_availability(sensor) && rotational_sensor_read_angle(sensor, AS5600_REG_RAW_ANGLE, &angle) &&
+        rotational_sensor_write_zero(sensor, angle)) {
+        sensor->baseline = angle;
     }
 }
 
 static void rotational_sensor_calibrate_compressed(struct travel_sensor *sensor) {
+    uint16_t zero;
+    uint16_t angle;
+
     sensor->baseline = 0xffff;
-    if (sensor->check_availability(sensor)) {
+    if (sensor->check_availability(sensor) && rotational_sensor_read_zero(sensor, &zero) &&
+        rotational_sensor_read_angle(sensor, AS5600_REG_ANGLE, &angle)) {
         // We check rotation direction by comparing the measured value in a compressed
         // state to 2048. This value means 180 degrees, which would be impossible in a
         // triangle, so we know direction is reversed.
-        sensor->baseline = as5600_get_start_position(sensor->comm.i2c.instance);
-        sensor->inverted = as5600_get_scaled_angle(sensor->comm.i2c.instance) > 2048;
+        sensor->baseline = zero;
+        sensor->inverted = angle > 2048;
     }
 }
 
