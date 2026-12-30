@@ -120,6 +120,46 @@ static void rotational_reports_failed_read(void) {
     CHECK_INT(fork_sensor.measure(&fork_sensor), 0xffff);
 }
 
+static void failed_reads_repeat_last_value(void) {
+    encoder->angle = 1500;
+    CHECK(fork_sensor.start(&fork_sensor, 1000, false));
+    CHECK_INT(travel_sensor_sample(&fork_sensor), 500);
+    encoder->connected = false;
+    for (int i = 0; i < 10; i++) { CHECK_INT(travel_sensor_sample(&fork_sensor), 500); }
+    CHECK_INT(fork_sensor.read_errors, 10);
+
+    CHECK(!fork_sensor.start(&fork_sensor, 1000, false)); // next recording, still unplugged
+    CHECK_INT(travel_sensor_sample(&fork_sensor), 0xffff);
+}
+
+static void reconnected_encoder_gets_its_zero_back(void) {
+    encoder->angle = 1500;
+    CHECK(fork_sensor.start(&fork_sensor, 1000, false));
+    CHECK_INT(travel_sensor_sample(&fork_sensor), 500);
+    encoder->connected = false;
+    travel_sensor_sample(&fork_sensor);
+    encoder->connected = true;
+    encoder->regs[1] = encoder->regs[2] = 0; // it lost power
+    encoder->angle = 1600;
+    CHECK_INT(travel_sensor_sample(&fork_sensor), 500);
+    CHECK_INT(travel_sensor_sample(&fork_sensor), 500);
+    CHECK_INT(travel_sensor_sample(&fork_sensor), 600);
+    CHECK_INT(fork_sensor.read_errors, 3);
+}
+
+static void stuck_bus_does_not_freeze_the_device(void) {
+    encoder->angle = 1500;
+    CHECK(fork_sensor.start(&fork_sensor, 1000, false));
+    CHECK_INT(travel_sensor_sample(&fork_sensor), 500);
+    encoder->stuck = true;
+    CHECK_INT(travel_sensor_sample(&fork_sensor), 500);
+    CHECK_INT(encoder->recoveries, 1);
+    encoder->stuck = true;
+    CHECK(!fork_sensor.check_availability(&fork_sensor));
+    CHECK_INT(encoder->recoveries, 2);
+    CHECK(fork_sensor.check_availability(&fork_sensor));
+}
+
 void travel_tests(void) {
     RUN(linear_measures_from_baseline);
     RUN(linear_below_baseline_reads_zero);
@@ -130,7 +170,10 @@ void travel_tests(void) {
     RUN(rotational_measures_from_baseline);
     RUN(rotational_handles_wrap_around);
     RUN(rotational_detects_direction);
-    KNOWN_ISSUE(17, rotational_inverted_zero_stays_in_range);
+    RUN(rotational_inverted_zero_stays_in_range);
     RUN(rotational_needs_encoder_and_magnet);
-    KNOWN_ISSUE(3, rotational_reports_failed_read);
+    RUN(rotational_reports_failed_read);
+    RUN(failed_reads_repeat_last_value);
+    RUN(reconnected_encoder_gets_its_zero_back);
+    RUN(stuck_bus_does_not_freeze_the_device);
 }

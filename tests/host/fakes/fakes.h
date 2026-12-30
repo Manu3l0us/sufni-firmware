@@ -12,6 +12,8 @@ extern int fake_adc_noise; // reads alternate between value + noise and value - 
 // AS5600 on each I2C bus. angle is the raw shaft angle, 0-4095.
 struct fake_as5600 {
     bool connected;
+    bool stuck; // the bus hangs until it is recovered
+    int recoveries;
     bool magnet;
     uint16_t angle;
     uint8_t regs[256];
