@@ -208,12 +208,13 @@ static void on_idle() {
         };
         fork_sensor.check_availability(&fork_sensor);
         shock_sensor.check_availability(&shock_sensor);
-#if HAS_IMU
-        imu_sensor_available(&imu_frame);
-        imu_sensor_available(&imu_fork);
-        imu_sensor_available(&imu_rear);
-#endif
         recording_get_sensor_view(&view_model.sensors);
+#if HAS_IMU
+        // Only IMUs found at startup are recorded, and they may have been unplugged since then.
+        view_model.sensors.imus_available = (imu_frame.available && imu_sensor_available(&imu_frame)) +
+                                            (imu_fork.available && imu_sensor_available(&imu_fork)) +
+                                            (imu_rear.available && imu_sensor_available(&imu_rear));
+#endif
 
         display_idle_view(&disp, &view_model);
     }
