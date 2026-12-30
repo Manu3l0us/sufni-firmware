@@ -890,6 +890,12 @@ bool management_protocol_process_rx(struct tcpserver *server) {
             return false;
         }
 
+        // Such a frame would never fit in the receive buffer.
+        if (header.payload_length > MANAGEMENT_PROTOCOL_CONTROL_MAX_PAYLOAD_SIZE) {
+            management_protocol_violation(server, header.request_id, MGMT_RESULT_INVALID_REQUEST);
+            return false;
+        }
+
         frame_bytes = sizeof(struct management_frame_header) + header.payload_length;
         if (server->rx_len < frame_bytes) {
             return true;
