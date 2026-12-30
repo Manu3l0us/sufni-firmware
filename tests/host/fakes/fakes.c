@@ -32,6 +32,9 @@ void sleep_ms(uint32_t ms) { now_us += ms * 1000ull; }
 void tight_loop_contents(void) { now_us += 1; }
 
 void (*fake_on_press)(int press);
+bool fake_press_right;
+bool fake_buttons_idle;
+static bool right_pressed;
 static int button_reads;
 
 void gpio_init(uint gpio) { (void)gpio; }
@@ -42,6 +45,13 @@ void gpio_put(uint gpio, bool value) { (void)gpio, (void)value; }
 
 // Pins are active low. Reads of the left button alternate: released, pressed, released, pressed, ...
 bool gpio_get(uint gpio) {
+    if (fake_buttons_idle) {
+        return true;
+    }
+    if (gpio == BUTTON_RIGHT) {
+        right_pressed = !right_pressed && fake_press_right;
+        return !right_pressed;
+    }
     if (gpio != BUTTON_LEFT) {
         return true;
     }
@@ -437,6 +447,7 @@ void fakes_reset(void) {
     now_us = 1;
     button_reads = 0;
     fake_on_press = NULL;
+    fake_press_right = right_pressed = fake_buttons_idle = false;
     adc_input = 0;
     memset(fake_adc, 0, sizeof(fake_adc));
     fake_adc_noise = 0;
@@ -449,3 +460,5 @@ void fakes_reset(void) {
     memset(files, 0, sizeof(files));
     fake_disk_space_left = -1;
 }
+
+int f_eof(FIL *fp) { return fp->pos >= files[fp->file].size; }

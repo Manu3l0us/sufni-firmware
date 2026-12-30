@@ -42,5 +42,6 @@ FRESULT f_sync(FIL *fp);
 FRESULT f_stat(const char *path, FILINFO *fno);
 FRESULT f_unlink(const char *path);
 FRESULT f_rename(const char *from, const char *to);
+int f_eof(FIL *fp);
 FSIZE_t f_size(FIL *fp);
 char *f_gets(char *buff, int len, FIL *fp);
