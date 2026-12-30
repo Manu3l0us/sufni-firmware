@@ -43,6 +43,7 @@ static void init_board_io(void) {
 #ifndef USB_UART_DEBUG
     board_init();
     tusb_init();
+    usb_disconnect(); // until msc_present() answers the computer
 #else
     stdio_usb_init();
     sleep_ms(3000);

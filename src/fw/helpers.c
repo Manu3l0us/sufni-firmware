@@ -5,7 +5,10 @@
 #include "hardware/watchdog.h"
 #include "pico/cyw43_arch.h"
 #include "pico/time.h"
+#ifndef USB_UART_DEBUG
+#include "device/dcd.h"
 #include "tusb.h"
+#endif
 
 void soft_reset(void) {
     watchdog_enable(1, 1);
@@ -70,13 +73,30 @@ float read_voltage(void) {
     return vsys * conversion_factor;
 }
 
+#ifndef USB_UART_DEBUG
+#define USB_DETECT_US    1000000 // until a computer sends its first request
+#define USB_ENUMERATE_US 5000000 // until the computer has set up the drive
+
+void usb_disconnect(void) {
+    tud_disconnect();
+    // Without this, TinyUSB would still believe in the old connection the next time.
+    dcd_event_bus_signal(BOARD_DEVICE_RHPORT_NUM, DCD_EVENT_UNPLUGGED, false);
+    tud_task();
+}
+#endif
+
 bool msc_present(void) {
 #ifdef USB_UART_DEBUG
     return false;
 #else
+    if (tud_ready()) {
+        return true;
+    }
+    tud_connect();
     uint32_t t = time_us_32();
     while (!tud_ready()) {
-        if (time_us_32() - t > 1000000) {
+        if (time_us_32() - t > (tud_connected() ? USB_ENUMERATE_US : USB_DETECT_US)) {
+            usb_disconnect();
             return false;
         }
         tud_task();
