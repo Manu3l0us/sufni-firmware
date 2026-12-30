@@ -134,12 +134,12 @@ In general, only a single client can connect to the device.
 | `NTP_SERVER`         | `pool.ntp.org`   | NTP server hostname for time sync (STA mode only)                           |
 | `COUNTRY`            | `HU`             | 2-letter country code for WiFi regulatory domain                            |
 | `TIMEZONE`           | `UTC0`           | POSIX TZ string, or a timezone name resolved via `zones.csv` on the SD card |
-| `TRAVEL_SAMPLE_RATE` | `200`            | Travel sensor sampling rate in Hz                                           |
-| `IMU_SAMPLE_RATE`    | `200`            | IMU sampling rate in Hz                                                     |
-| `GPS_SAMPLE_RATE`    | `3`              | GPS fix output rate in Hz                                                   |
+| `TRAVEL_SAMPLE_RATE` | `200`            | Travel sensor sampling rate in Hz (1-1000)                                  |
+| `IMU_SAMPLE_RATE`    | `200`            | IMU sampling rate in Hz (1-1000)                                            |
+| `GPS_SAMPLE_RATE`    | `3`              | GPS fix output rate in Hz (1-10)                                            |
 | `TEMPERATURE_PERIOD` | `30`             | Temperature recording period in seconds                                     |
 
-In STA mode both `STA_SSID` and `STA_PSK` must be non-empty; in AP mode `AP_SSID` must be non-empty and `AP_PSK` at least 8 characters. If validation fails the `CONFIG` file is rejected and built-in defaults are used. See [ARCHITECTURE.md](ARCHITECTURE.md) for field sizes and additional rules.
+In STA mode both `STA_SSID` and `STA_PSK` must be non-empty; in AP mode `AP_SSID` must be non-empty and `AP_PSK` at least 8 characters. If the `CONFIG` file on the card is invalid, the device stops at startup with `CONF ERR`; correct or delete the file on a computer. An invalid file uploaded over WiFi is refused and the current settings stay. See [ARCHITECTURE.md](ARCHITECTURE.md) for field sizes and additional rules.
 
 ## Tests
 

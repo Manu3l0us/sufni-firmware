@@ -574,11 +574,11 @@ The `CONFIG` file is a plain-text `key=value` file (one entry per line, `=` deli
 | `NTP_SERVER`         | `pool.ntp.org`   | 264 bytes | NTP server hostname for time sync                                             |
 | `COUNTRY`            | `HU`             | uint32    | 2-letter country code for WiFi regulatory domain (maps to `CYW43_COUNTRY()`)  |
 | `TIMEZONE`           | `UTC0`           | 100 bytes | POSIX TZ string, or a timezone name looked up from `zones.csv` on the SD card |
-| `TRAVEL_SAMPLE_RATE` | `200`            | uint16    | Travel sensor sampling rate in Hz (must be > 0)                               |
-| `IMU_SAMPLE_RATE`    | `200`            | uint16    | IMU sampling rate in Hz (must be > 0)                                         |
-| `GPS_SAMPLE_RATE`    | `3`              | uint16    | GPS fix output rate in Hz (must be > 0)                                       |
+| `TRAVEL_SAMPLE_RATE` | `200`            | uint16    | Travel sensor sampling rate in Hz (1-1000)                                    |
+| `IMU_SAMPLE_RATE`    | `200`            | uint16    | IMU sampling rate in Hz (1-1000)                                              |
+| `GPS_SAMPLE_RATE`    | `3`              | uint16    | GPS fix output rate in Hz (1-10)                                              |
 | `TEMPERATURE_PERIOD` | `30`             | uint16    | Temperature recording period in seconds (must be > 0) |
 
-Validation rules: in STA mode both `STA_SSID` and `STA_PSK` must be non-empty; in AP mode `AP_SSID` must be non-empty and `AP_PSK` must be at least 8 characters. Sample rate and period keys must parse as non-zero uint16 values. If parsing or validation fails, the file is rejected and defaults are used.
+Validation rules: in STA mode both `STA_SSID` and `STA_PSK` must be non-empty; in AP mode `AP_SSID` must be non-empty and `AP_PSK` must be at least 8 characters. Sample rate and period keys must be plain numbers in their valid range. If parsing or validation fails, the file is rejected: at boot the device stops with `CONF ERR`, and an upload is refused. Only the first `=` in a line separates key and value.
 
 The `TIMEZONE` value is first checked against the `zones.csv` lookup table (format: `Name,"POSIX TZ string"` per line). If a match is found, the resolved POSIX string is used; otherwise the raw value is passed directly to `setenv("TZ", ...)`. This allows either a human-readable timezone name (e.g. `Europe/Budapest`) or a raw POSIX TZ string (e.g. `CET-1CEST,M3.5.0,M10.5.0/3`).
