@@ -753,7 +753,8 @@ static bool management_service_trash_file(struct tcpserver *server) {
         return true;
     }
 
-    if (ff_rename(old_path, new_path, 1) != 0) {
+    // Fails if the target exists, so an older recording with the same number is never replaced.
+    if (ff_rename(old_path, new_path, 0) != 0) {
         management_begin_action_result(session, session->active_request_id, MGMT_RESULT_IO_ERROR);
         return true;
     }
@@ -780,7 +781,8 @@ static bool management_service_mark_sst_uploaded(struct tcpserver *server) {
         return true;
     }
 
-    if (ff_rename(old_path, new_path, 1) != 0) {
+    // Fails if the target exists, so an older recording with the same number is never replaced.
+    if (ff_rename(old_path, new_path, 0) != 0) {
         management_begin_action_result(session, session->active_request_id, MGMT_RESULT_IO_ERROR);
         return true;
     }
