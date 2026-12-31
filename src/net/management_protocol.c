@@ -284,7 +284,7 @@ static void management_abort_upload(struct management_session *session, bool rem
         session->upload_open = false;
     }
     if (remove_staging) {
-        f_unlink(MANAGEMENT_PROTOCOL_CONFIG_STAGING_PATH);
+        f_unlink(CONFIG_STAGING_FILE_NAME);
     }
 
     session->upload_request_id = 0;
@@ -716,14 +716,14 @@ static bool management_service_begin_upload(struct tcpserver *server) {
     struct management_session *session = &server->management;
     FRESULT fr;
 
-    f_unlink(MANAGEMENT_PROTOCOL_CONFIG_STAGING_PATH);
+    f_unlink(CONFIG_STAGING_FILE_NAME);
 
     if (session->upload_file_class != MGMT_FILE_CONFIG) {
         management_begin_action_result(session, session->active_request_id, MGMT_RESULT_UNSUPPORTED_TARGET);
         return true;
     }
 
-    fr = f_open(&session->upload_file, MANAGEMENT_PROTOCOL_CONFIG_STAGING_PATH, FA_CREATE_ALWAYS | FA_WRITE);
+    fr = f_open(&session->upload_file, CONFIG_STAGING_FILE_NAME, FA_CREATE_ALWAYS | FA_WRITE);
     if (fr != FR_OK) {
         management_begin_action_result(session, session->active_request_id, MGMT_RESULT_IO_ERROR);
         return true;
@@ -808,14 +808,14 @@ static bool management_service_commit_upload(struct tcpserver *server) {
     f_close(&session->upload_file);
     session->upload_open = false;
 
-    if (!config_load_file(MANAGEMENT_PROTOCOL_CONFIG_STAGING_PATH, &session->upload_snapshot)) {
+    if (!config_load_file(CONFIG_STAGING_FILE_NAME, &session->upload_snapshot)) {
         management_abort_upload(session, true);
         management_begin_action_result(session, session->active_request_id, MGMT_RESULT_VALIDATION_ERROR);
         return true;
     }
 
-    if (!config_commit_staged_file(MANAGEMENT_PROTOCOL_CONFIG_STAGING_PATH)) {
-        management_abort_upload(session, true);
+    if (!config_commit_staged_file(CONFIG_STAGING_FILE_NAME)) {
+        management_abort_upload(session, false); // CONFIG may be gone already, then the next start uses the new file
         management_begin_action_result(session, session->active_request_id, MGMT_RESULT_IO_ERROR);
         return true;
     }

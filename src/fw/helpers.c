@@ -85,7 +85,7 @@ void usb_disconnect(void) {
 }
 #endif
 
-bool msc_present(void) {
+bool msc_present(bool (*give_up)(void)) {
 #ifdef USB_UART_DEBUG
     return false;
 #else
@@ -95,7 +95,9 @@ bool msc_present(void) {
     tud_connect();
     uint32_t t = time_us_32();
     while (!tud_ready()) {
-        if (time_us_32() - t > (tud_connected() ? USB_ENUMERATE_US : USB_DETECT_US)) {
+        // Once a computer has answered, it must not be interrupted.
+        bool stop = !tud_connected() && give_up != NULL && give_up();
+        if (stop || time_us_32() - t > (tud_connected() ? USB_ENUMERATE_US : USB_DETECT_US)) {
             usb_disconnect();
             return false;
         }

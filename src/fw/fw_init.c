@@ -160,11 +160,15 @@ void init_wifi_chip(void) {
     }
 }
 
-static void init_runtime(void) {
-    init_wifi_chip();
+void apply_timezone(void) {
     setenv("TZ", config.timezone, 1);
     tzset();
     LOG("INIT", "timezone=%s\n", config.timezone);
+}
+
+static void init_runtime(void) {
+    init_wifi_chip();
+    apply_timezone();
 }
 
 static void init_calibration_context(struct calibration_ctx *cal_ctx, ssd1306_t *disp) {
@@ -201,7 +205,7 @@ static void warn_if_clock_stopped(ssd1306_t *disp, struct ds3231 *rtc) {
     LOG("DS3231", "The clock has stopped since it was last set\n");
     display_message_with_subtitle(disp, "Set clock", "It stopped. Battery?");
     absolute_time_t end = make_timeout_time_ms(3000);
-    while (!time_reached(end) && !msc_present()) {} // a connected computer needs an answer
+    while (!time_reached(end) && !msc_present(NULL)) {} // a connected computer needs an answer
 }
 
 enum state fw_init(ssd1306_t *disp, struct ds3231 *rtc, struct calibration_ctx *cal_ctx,
@@ -221,7 +225,7 @@ enum state fw_init(ssd1306_t *disp, struct ds3231 *rtc, struct calibration_ctx *
 #endif
 
 #ifndef USB_UART_DEBUG
-    if (msc_present()) {
+    if (msc_present(NULL)) {
         LOG("INIT", "Entering MSC mode\n");
         log_close();
         display_message(disp, "USB drive");

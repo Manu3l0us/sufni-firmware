@@ -70,7 +70,7 @@ static bool wifi_start_sta(const struct config *cfg, bool do_ntp, wifi_should_st
     if (do_ntp) {
         setup_ntp(cfg->ntp_server);
         LOG("WiFi", "Syncing RTC to NTP\n");
-        sync_rtc_to_ntp();
+        sync_rtc_to_ntp(should_stop, context);
     }
 
     return true;
