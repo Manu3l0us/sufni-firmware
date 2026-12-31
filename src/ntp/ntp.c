@@ -46,7 +46,7 @@ time_t rtc_timestamp() {
 #endif
 }
 
-bool sync_rtc_to_ntp() {
+bool sync_rtc_to_ntp(bool (*should_stop)(void *context), void *context) {
     ntp_done = false;
 
     cyw43_arch_lwip_begin();
@@ -54,7 +54,7 @@ bool sync_rtc_to_ntp() {
     cyw43_arch_lwip_end();
 
     absolute_time_t timeout_time = make_timeout_time_ms(NTP_TIMEOUT_TIME);
-    while (!ntp_done && absolute_time_diff_us(get_absolute_time(), timeout_time) > 0) { tight_loop_contents(); }
+    while (!ntp_done && !time_reached(timeout_time) && !(should_stop != NULL && should_stop(context))) { sleep_ms(10); }
 
     cyw43_arch_lwip_begin();
     sntp_stop();
