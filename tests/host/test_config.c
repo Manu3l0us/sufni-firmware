@@ -86,6 +86,28 @@ static void uploaded_config_replaces_old_one(void) {
     CHECK_INT(cfg.travel_sample_rate, 333);
 }
 
+static void power_cut_while_replacing_is_recovered(void) {
+    fake_file_put("CONFIG.TMP", "TRAVEL_SAMPLE_RATE=333\n", 23);
+    CHECK(load_config());
+    CHECK_INT(config.travel_sample_rate, 333);
+    CHECK_INT(fake_file_size("CONFIG"), 23);
+    CHECK_INT(fake_file_size("CONFIG.TMP"), -1);
+}
+
+static void interrupted_upload_is_ignored(void) {
+    fake_file_put("CONFIG", "TRAVEL_SAMPLE_RATE=111\n", 23);
+    fake_file_put("CONFIG.TMP", "TRAVEL_SAMPLE_RATE=3", 20);
+    CHECK(load_config());
+    CHECK_INT(config.travel_sample_rate, 111);
+    CHECK_INT(fake_file_size("CONFIG.TMP"), -1);
+}
+
+static void invalid_upload_is_not_used_instead_of_missing_file(void) {
+    fake_file_put("CONFIG.TMP", "TRAVEL_SAMPLE_RATE=", 19);
+    CHECK(load_config());
+    CHECK_INT(config.travel_sample_rate, 200);
+}
+
 static void password_may_contain_equals(void) {
     struct config cfg;
     CHECK(load("WIFI_MODE=STA\nSTA_SSID=home\nSTA_PSK=a=b=c\n", &cfg));
@@ -114,6 +136,9 @@ void config_tests(void) {
     RUN(invalid_values_are_rejected);
     RUN(missing_file_is_created_with_defaults);
     RUN(uploaded_config_replaces_old_one);
+    RUN(power_cut_while_replacing_is_recovered);
+    RUN(interrupted_upload_is_ignored);
+    RUN(invalid_upload_is_not_used_instead_of_missing_file);
     RUN(password_may_contain_equals);
     RUN(trailing_text_is_rejected);
     RUN(impossible_sample_rate_is_rejected);

@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define CONFIG_STAGING_FILE_NAME "CONFIG.TMP" // a new CONFIG while it is being uploaded
+
 enum wifi_mode {
     WIFI_MODE_STA,
     WIFI_MODE_AP,

@@ -267,10 +267,24 @@ void config_apply_snapshot(const struct config *snapshot) {
     config = *snapshot;
 }
 
+// If power was lost after the old CONFIG was removed but before the new one was renamed, the complete new file is still
+// there under its temporary name. Next to a CONFIG, it can only be the rest of an interrupted upload.
+static void finish_interrupted_upload(void) {
+    struct config staged;
+
+    FRESULT fr = f_stat(CONFIG_FILE_NAME, NULL);
+    if (fr == FR_OK) {
+        f_unlink(CONFIG_STAGING_FILE_NAME);
+    } else if (fr == FR_NO_FILE && config_load_file(CONFIG_STAGING_FILE_NAME, &staged)) {
+        f_rename(CONFIG_STAGING_FILE_NAME, CONFIG_FILE_NAME);
+    }
+}
+
 bool load_config() {
     struct config snapshot;
 
     reset_config_defaults(&config);
+    finish_interrupted_upload();
     FRESULT fr = f_stat(CONFIG_FILE_NAME, NULL);
     if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
         return config_write_file(CONFIG_FILE_NAME, &config);
