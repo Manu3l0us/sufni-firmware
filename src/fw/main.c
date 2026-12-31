@@ -331,7 +331,8 @@ static const char *tcp_session_status_subtitle(enum network_client_status client
     }
 }
 
-// The app may have uploaded a new CONFIG. Everything else in it is read when it is needed.
+// The app may have uploaded a new CONFIG. The other settings are read when they are needed, except for the GPS rate, which
+// is only set at startup.
 static void apply_new_settings(const struct config *old) {
     while (core1_get_mode() != CORE1_MODE_IDLE) { sleep_ms(1); } // core 1 may still be switching Wi-Fi off
 

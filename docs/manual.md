@@ -206,7 +206,7 @@ To communicate with the device from a phone or computer - to download recordings
 2. Open the companion app and connect. The device advertises itself on the network, so the app should find it automatically. If you have multiple DAQs nearby, each one shows a unique board ID so you can pick the right one.
 3. From the app you can:
    - **List, download, and manage recordings.** Once the app has downloaded and verified a recording, it can mark it as uploaded; the device then moves that file into an `uploaded/` folder on the SD card. You can also trash recordings, which moves them to a `trash/` folder.
-   - **Push a new configuration file** or **set the device's clock**.
+   - **Push a new configuration file** (the settings are used after you stop the server; a new GPS rate needs a restart) or **set the device's clock**.
    - **Watch live sensor data.** The app asks which sensors to stream and at what rate. Readings begin flowing as soon as the session starts. If a sensor is unavailable, the device starts the rest and reports which ones it skipped.
 4. To stop the server, **press Right**. The device disconnects from WiFi and returns to the idle screen.
 
