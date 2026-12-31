@@ -19,8 +19,8 @@ float read_voltage(void);
 
 // Looks for a computer on USB for up to a second. A computer that gets no answers can have trouble with its other USB
 // devices too, so the device only shows up on USB while this function runs or after it has returned true. Then
-// tud_task() has to be called all the time.
-bool msc_present(void);
+// tud_task() has to be called all the time. give_up (may be NULL) can end the search early.
+bool msc_present(bool (*give_up)(void));
 void usb_disconnect(void);
 
 // 0-100, also when the voltage is outside the expected range

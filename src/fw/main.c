@@ -182,12 +182,17 @@ static void on_rec_stop() {
 #endif
 }
 
+static bool button_was_used(void) { return state != IDLE; }
+
 static void on_idle() {
     // No MSC if there is no USB cable connected, so checking
     // tud is not necessary.
     bool battery = on_battery();
-    if (!battery && msc_present()) {
+    if (!battery && msc_present(button_was_used)) {
         soft_reset();
+    }
+    if (button_was_used()) {
+        return;
     }
 
     static absolute_time_t timeout = {0};
@@ -296,7 +301,7 @@ static void on_waking() {
 }
 
 static void on_msc() {
-    if (!msc_present()) {
+    if (!msc_present(NULL)) {
         soft_reset();
     }
     tud_task();
