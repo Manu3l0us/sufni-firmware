@@ -160,11 +160,15 @@ void init_wifi_chip(void) {
     }
 }
 
-static void init_runtime(void) {
-    init_wifi_chip();
+void apply_timezone(void) {
     setenv("TZ", config.timezone, 1);
     tzset();
     LOG("INIT", "timezone=%s\n", config.timezone);
+}
+
+static void init_runtime(void) {
+    init_wifi_chip();
+    apply_timezone();
 }
 
 static void init_calibration_context(struct calibration_ctx *cal_ctx, ssd1306_t *disp) {

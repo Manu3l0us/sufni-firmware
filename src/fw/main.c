@@ -326,6 +326,19 @@ static const char *tcp_session_status_subtitle(enum network_client_status client
     }
 }
 
+// The app may have uploaded a new CONFIG. Everything else in it is read when it is needed.
+static void apply_new_settings(const struct config *old) {
+    while (core1_get_mode() != CORE1_MODE_IDLE) { sleep_ms(1); } // core 1 may still be switching Wi-Fi off
+
+    if (strcmp(config.timezone, old->timezone) != 0) {
+        apply_timezone();
+    }
+    if (config.country != old->country) {
+        wifi_chip_stop(); // the country can only be set when the chip starts
+        init_wifi_chip();
+    }
+}
+
 static void run_tcp_session(void) {
     struct core1_network_session_config session_request = {
         .run_ntp = true,
@@ -398,6 +411,7 @@ static void run_tcp_session(void) {
     }
 
     live_stream_core0_stop();
+    apply_new_settings(&session_request.config_snapshot);
     state = IDLE;
 }
 
